@@ -14,8 +14,19 @@ const types = {
 
 describe('web-edge static assets', () => {
   it('ships only the gzip SQLite asset, never an uncompressed .db', async () => {
-    const manifest = JSON.parse(await readFile(resolve(root, 'public/manifest.webmanifest'), 'utf8')) as { name?: string; start_url?: string; display?: string };
+    const manifest = JSON.parse(await readFile(resolve(root, 'public/manifest.webmanifest'), 'utf8')) as {
+      name?: string; start_url?: string; display?: string;
+      icons?: { src: string; sizes: string; type: string; purpose?: string }[];
+    };
     expect(manifest.name).toContain('PillClear'); expect(manifest.start_url).toBe('/'); expect(manifest.display).toBe('standalone');
+    expect(manifest.icons).toEqual(expect.arrayContaining([
+      expect.objectContaining({ src: '/icons/icon-192.png', sizes: '192x192' }),
+      expect.objectContaining({ src: '/icons/icon-512.png', sizes: '512x512', purpose: 'maskable' }),
+    ]));
+    for (const icon of manifest.icons ?? []) {
+      const info = await stat(resolve(root, 'public', icon.src.replace(/^\//, '')));
+      expect(info.size).toBeGreaterThan(0);
+    }
     const assets = await readdir(resolve(root, 'public/assets'));
     expect(assets.filter((entry) => entry.endsWith('.db'))).toEqual([]);
     const info = await stat(resolve(root, 'public/assets/pillclear.db.gz'));

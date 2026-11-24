@@ -8,7 +8,10 @@ const dist = resolve(root, 'apps/web-edge/dist');
 const sqliteHeader = 'SQLite format 3\u0000';
 const gzipMagic = [0x1f, 0x8b] as const;
 const maxGzBytes = 10 * 1024 * 1024;
-const files = ['index.html', 'manifest.webmanifest', 'assets/pillclear.db.gz', 'assets/sql-wasm.js', 'assets/sql-wasm.wasm'];
+const files = [
+  'index.html', 'manifest.webmanifest', 'assets/pillclear.db.gz', 'assets/sql-wasm.js', 'assets/sql-wasm.wasm',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
+];
 for (const file of files) {
   const path = resolve(dist, file);
   const info = await stat(path);
