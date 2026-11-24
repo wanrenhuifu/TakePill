@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2022", "DOM"],
+    "skipLibCheck": true,
+    "exactOptionalPropertyTypes": false
+  },
+  "include": ["runner.ts", "runner-llm.ts", "src/**/*.ts", "tests/**/*.ts"]
+}

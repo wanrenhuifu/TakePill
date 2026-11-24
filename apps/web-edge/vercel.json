@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "pnpm run build",
+  "outputDirectory": "dist",
+  "rewrites": [{ "source": "/health", "destination": "/api/health" }],
+  "headers": [
+    { "source": "/assets/pillclear.db.gz", "headers": [{ "key": "Content-Type", "value": "application/gzip" }] },
+    { "source": "/assets/sql-wasm.wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] },
+    { "source": "/assets/sql-wasm.js", "headers": [{ "key": "Content-Type", "value": "text/javascript; charset=utf-8" }] },
+    { "source": "/manifest.webmanifest", "headers": [{ "key": "Content-Type", "value": "application/manifest+json" }] }
+  ]
+}

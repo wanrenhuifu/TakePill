@@ -1,0 +1,8 @@
+/assets/pillclear.db.gz
+  Content-Type: application/gzip
+/assets/sql-wasm.wasm
+  Content-Type: application/wasm
+/assets/sql-wasm.js
+  Content-Type: text/javascript; charset=utf-8
+/manifest.webmanifest
+  Content-Type: application/manifest+json

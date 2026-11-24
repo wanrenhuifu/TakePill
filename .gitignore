@@ -1,0 +1,21 @@
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+*.log
+packages/core/assets/*.db
+packages/core/assets/*.db.gz
+!packages/core/assets/.gitkeep
+apps/web-edge/public/assets/
+# Not used by build-db; keep the repo small. Download separately if needed.
+fixtures/idisk/DSP.csv
+fixtures/idisk/dsp_dsi.csv
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+
+# Agent workspace metadata
+.zcode/

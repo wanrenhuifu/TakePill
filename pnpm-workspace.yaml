@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+  - 'apps/web-edge'
+  - 'scripts/build-db'
+  - 'evals'
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,11 @@
+{
+  "name": "PillClear 家庭用药安全台",
+  "short_name": "PillClear",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#102d35",
+  "background_color": "#edf3f2",
+  "description": "本地优先的多药与保健品安全排查演示工具",
+  "icons": []
+}

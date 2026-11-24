@@ -1,0 +1,36 @@
+{
+  "name": "web-edge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prebuild": "tsx scripts/copy-assets.ts",
+    "build": "vite build && tsx scripts/check-dist.ts",
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@hono/node-server": "1.19.19",
+    "@pillclear/core": "workspace:*",
+    "@pillclear/shared": "workspace:*",
+    "@pillclear/ui": "workspace:*",
+    "hono": "4.13.20",
+    "sql.js": "1.13.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/sql.js": "1.4.9",
+    "@types/react": "19.2.13",
+    "@types/react-dom": "19.2.3",
+    "@tailwindcss/vite": "4.1.18",
+    "@vitejs/plugin-react": "5.1.2",
+    "tailwindcss": "4.1.18",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "4.1.12"
+  }
+}

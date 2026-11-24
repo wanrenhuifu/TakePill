@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "id": "duplicate-acetaminophen-over-limit",
+      "description": "两个复方感冒药叠加对乙酰氨基酚超过成人日上限",
+      "expectedRisk": "HIGH",
+      "ingredients": ["acetaminophen", "acetaminophen"]
+    }
+  ]
+}

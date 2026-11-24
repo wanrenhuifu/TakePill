@@ -1,0 +1,24 @@
+{
+  "name": "@pillclear/evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval:deterministic": "tsx runner.ts",
+    "eval:llm": "tsx runner-llm.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@pillclear/core": "workspace:*",
+    "sql.js": "1.13.0",
+    "@pillclear/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/sql.js": "1.4.9",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

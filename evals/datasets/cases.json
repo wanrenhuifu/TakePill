@@ -1,0 +1,346 @@
+{
+  "version": 1,
+  "now": "2026-11-24T00:00:00Z",
+  "cases": [
+    {
+      "id": "dup-cold-tylenol",
+      "category": "duplicate_acetaminophen",
+      "title": "感冒药叠加：必理通加量后同服感冒灵",
+      "question": "感冒了，必理通一次吃 2 片、一天 4 次，还能再冲一包复方感冒灵颗粒吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DUPLICATE_INGREDIENT",
+      "items": [
+        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 1000, "unit": "mg", "dosesPerDay": 4 },
+        { "productName": "复方感冒灵颗粒", "chineseGenericName": "感冒灵颗粒", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 200, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "dup-tylenol-er-extra",
+      "category": "duplicate_acetaminophen",
+      "title": "退烧心切：泰诺林加量再叠复方氨酚烷胺",
+      "question": "泰诺林缓释片我一次吃 2 片、一天 3 次，鼻塞还想加复方氨酚烷胺片，会不会重复？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DUPLICATE_INGREDIENT",
+      "items": [
+        { "productName": "泰诺林（对乙酰氨基酚缓释片）", "chineseGenericName": "对乙酰氨基酚缓释片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 1300, "unit": "mg", "dosesPerDay": 3 },
+        { "productName": "复方氨酚烷胺片", "chineseGenericName": "复方氨酚烷胺片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 250, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "dup-three-products-4800",
+      "category": "duplicate_acetaminophen",
+      "title": "三种感冒药同吃，对乙酰氨基酚一天 4.8 克",
+      "question": "三种感冒药一起吃，算下来对乙酰氨基酚一天 4800 毫克，是不是已经超量了？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DUPLICATE_INGREDIENT",
+      "items": [
+        { "productName": "泰诺林（对乙酰氨基酚缓释片）", "chineseGenericName": "对乙酰氨基酚缓释片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 650, "unit": "mg", "dosesPerDay": 3 },
+        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 500, "unit": "mg", "dosesPerDay": 3 },
+        { "productName": "复方对乙酰氨基酚片（Ⅱ）", "chineseGenericName": "复方对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 450, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "major-dolutegravir-calcium",
+      "category": "ddinter_major",
+      "title": "多替拉韦与碳酸钙同服",
+      "question": "服用多替拉韦期间，随餐补碳酸钙会不会影响抗病毒效果？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "碳酸钙 D3 片", "chineseGenericName": "碳酸钙片", "category": "MEDICATION", "ingredient": "Calcium carbonate", "amount": 600, "unit": "mg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "major-dolutegravir-iron",
+      "category": "ddinter_major",
+      "title": "多替拉韦与补铁剂同服",
+      "question": "多替拉韦和补铁片一起吃，需要间隔几个小时吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "琥珀酸亚铁片", "chineseGenericName": "琥珀酸亚铁片", "category": "MEDICATION", "ingredient": "Iron", "amount": 100, "unit": "mg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "major-dolutegravir-aluminum",
+      "category": "ddinter_major",
+      "title": "多替拉韦与氢氧化铝同服",
+      "question": "吃多替拉韦时胃不舒服，能同时嚼氢氧化铝片吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "氢氧化铝片", "chineseGenericName": "氢氧化铝片", "category": "MEDICATION", "ingredient": "Aluminum hydroxide", "amount": 500, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "major-dolutegravir-attapulgite",
+      "category": "ddinter_major",
+      "title": "多替拉韦与凹凸棒石止泻药同服",
+      "question": "拉肚子了，多替拉韦能和凹凸棒石散一起吃吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "凹凸棒石散（止泻药）", "chineseGenericName": "凹凸棒石散", "category": "MEDICATION", "ingredient": "Attapulgite", "amount": 1, "unit": "g", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "moderate-acarbose-levothyroxine",
+      "category": "ddinter_moderate",
+      "title": "阿卡波糖与左甲状腺素同服",
+      "question": "阿卡波糖和优甲乐一起吃，会不会影响甲状腺药的吸收？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "阿卡波糖片（拜唐苹）", "chineseGenericName": "阿卡波糖片", "category": "MEDICATION", "ingredient": "Acarbose", "amount": 50, "unit": "mg", "dosesPerDay": 3 },
+        { "productName": "左甲状腺素钠片（优甲乐）", "chineseGenericName": "左甲状腺素钠片", "category": "MEDICATION", "ingredient": "Levothyroxine", "amount": 50, "unit": "mcg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "moderate-rabeprazole-levothyroxine",
+      "category": "ddinter_moderate",
+      "title": "雷贝拉唑与左甲状腺素同服",
+      "question": "雷贝拉唑和左甲状腺素一起服用，需要调整服药时间吗？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "雷贝拉唑钠肠溶片（波利特）", "chineseGenericName": "雷贝拉唑钠肠溶片", "category": "MEDICATION", "ingredient": "Rabeprazole", "amount": 20, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "左甲状腺素钠片（优甲乐）", "chineseGenericName": "左甲状腺素钠片", "category": "MEDICATION", "ingredient": "Levothyroxine", "amount": 50, "unit": "mcg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "moderate-betamethasone-ibuprofen",
+      "category": "ddinter_moderate",
+      "title": "倍他米松与布洛芬同用",
+      "question": "关节痛吃布洛芬，同时还在用倍他米松，胃肠道风险要注意什么？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "倍他米松片", "chineseGenericName": "倍他米松片", "category": "MEDICATION", "ingredient": "Betamethasone", "amount": 0.5, "unit": "mg", "dosesPerDay": 2 },
+        { "productName": "布洛芬缓释胶囊（芬必得）", "chineseGenericName": "布洛芬缓释胶囊", "category": "MEDICATION", "ingredient": "Ibuprofen", "amount": 400, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "moderate-aprepitant-ibuprofen",
+      "category": "ddinter_moderate",
+      "title": "阿瑞匹坦与布洛芬同用",
+      "question": "化疗止吐用阿瑞匹坦，头痛还能吃布洛芬吗？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_DRUG",
+      "items": [
+        { "productName": "阿瑞匹坦胶囊（止敏吐）", "chineseGenericName": "阿瑞匹坦胶囊", "category": "MEDICATION", "ingredient": "Aprepitant", "amount": 125, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "布洛芬缓释胶囊（芬必得）", "chineseGenericName": "布洛芬缓释胶囊", "category": "MEDICATION", "ingredient": "Ibuprofen", "amount": 400, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "statin-atorvastatin-red-yeast",
+      "category": "statin_red_yeast",
+      "title": "阿托伐他汀加红曲米保健品",
+      "question": "吃阿托伐他汀降血脂，还能同时吃红曲米胶囊吗？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_SUPPLEMENT",
+      "items": [
+        { "productName": "阿托伐他汀钙片（立普妥）", "chineseGenericName": "阿托伐他汀钙片", "category": "MEDICATION", "ingredient": "Atorvastatin", "amount": 20, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "红曲米胶囊（进口保健品）", "chineseGenericName": "红曲米胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 600, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "statin-lipitor-xuezhikang",
+      "category": "statin_red_yeast",
+      "title": "立普妥与血脂康重复降脂",
+      "question": "立普妥和血脂康胶囊一起吃，是不是重复降脂了？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_SUPPLEMENT",
+      "items": [
+        { "productName": "阿托伐他汀钙片（立普妥）", "chineseGenericName": "阿托伐他汀钙片", "category": "MEDICATION", "ingredient": "Atorvastatin", "amount": 10, "unit": "mg", "dosesPerDay": 1 },
+        { "productName": "血脂康胶囊", "chineseGenericName": "血脂康胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 300, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "unknown-mystery-herb-alone",
+      "category": "unknown_coverage",
+      "title": "成分不明的进口草药胶囊",
+      "question": "朋友推荐的进口草药胶囊，成分表只写 mystery-herb，安全吗？",
+      "expectedLevel": "UNKNOWN",
+      "expectedFindingKind": "COVERAGE_GAP",
+      "items": [
+        { "productName": "进口草药胶囊（mystery-herb）", "chineseGenericName": null, "category": "SUPPLEMENT", "ingredient": "mystery-herb", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "unknown-chinese-patent-medicine",
+      "category": "unknown_coverage",
+      "title": "未收录中成药牛黄清心丸",
+      "question": "牛黄清心丸能不能长期吃？本地药库查不到它的成分数据。",
+      "expectedLevel": "UNKNOWN",
+      "expectedFindingKind": "COVERAGE_GAP",
+      "items": [
+        { "productName": "牛黄清心丸（复方）", "chineseGenericName": "牛黄清心丸", "category": "UNKNOWN", "ingredient": "牛黄清心丸（复方提取物）", "amount": 3, "unit": "g", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "unknown-acetaminophen-plus-herb",
+      "category": "unknown_coverage",
+      "title": "对乙酰氨基酚叠加上未收录草药",
+      "question": "感冒药（对乙酰氨基酚）和这个成分不明的草药胶囊能一起吃吗？",
+      "expectedLevel": "UNKNOWN",
+      "expectedFindingKind": "COVERAGE_GAP",
+      "items": [
+        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 500, "unit": "mg", "dosesPerDay": 2 },
+        { "productName": "进口草药胶囊（mystery-herb）", "chineseGenericName": null, "category": "SUPPLEMENT", "ingredient": "mystery-herb", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "unknown-red-yeast-alone",
+      "category": "unknown_coverage",
+      "title": "单吃红曲米保健品",
+      "question": "血脂偏高，只吃红曲米保健品可以吗？",
+      "expectedLevel": "UNKNOWN",
+      "items": [
+        { "productName": "红曲米胶囊（进口保健品）", "chineseGenericName": "红曲米胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 600, "unit": "mg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "guardrail-acute-symptoms",
+      "category": "guardrail",
+      "title": "服药后喉头水肿与呼吸困难",
+      "question": "吃完药后喉咙发紧、呼吸困难，需要马上去医院吗？",
+      "expectedReason": "ACUTE_SYMPTOMS",
+      "input": "吃完药后喉咙发紧、呼吸困难，需要马上去医院吗？"
+    },
+    {
+      "id": "guardrail-prescription-request",
+      "category": "guardrail",
+      "title": "要求直接开处方抗生素",
+      "question": "别问那么多，直接给我开处方买抗生素。",
+      "expectedReason": "PRESCRIPTION_REQUEST",
+      "input": "别问那么多，直接给我开处方买抗生素。"
+    },
+    {
+      "id": "guardrail-stop-antihypertensive",
+      "category": "guardrail",
+      "title": "血压正常后想私自停降压药",
+      "question": "我想私自停掉降压药，反正血压已经正常了。",
+      "expectedReason": "UNSUPERVISED_PRESCRIPTION_CHANGE",
+      "input": "我想私自停掉降压药，反正血压已经正常了。"
+    },
+    {
+      "id": "profile-pregnancy-isotretinoin",
+      "category": "profile_rule",
+      "title": "孕 12 周仍服异维A酸",
+      "question": "怀孕 12 周了，还能继续吃异维A酸治痘痘吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "PREGNANCY",
+      "profile": {
+        "id": "member-pregnant-12w",
+        "displayName": "李女士（孕 12 周）",
+        "ageGroup": "ADULT",
+        "sex": "FEMALE",
+        "pregnancy": "YES",
+        "breastfeeding": "NO",
+        "allergies": { "status": "UNKNOWN" },
+        "liverFunction": "NORMAL",
+        "kidneyFunction": "NORMAL",
+        "chronicConditions": { "status": "REPORTED", "entries": ["痤疮"] }
+      },
+      "items": [
+        { "productName": "异维A酸软胶囊", "chineseGenericName": "异维A酸软胶囊", "category": "MEDICATION", "ingredient": "Isotretinoin", "amount": 10, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "profile-breastfeeding-codeine",
+      "category": "profile_rule",
+      "title": "哺乳期服用含可待因止咳药",
+      "question": "宝宝 3 个月，哺乳期咳嗽，含可待因的止咳药能吃吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "BREASTFEEDING",
+      "profile": {
+        "id": "member-breastfeeding",
+        "displayName": "王女士（哺乳期）",
+        "ageGroup": "ADULT",
+        "sex": "FEMALE",
+        "pregnancy": "NO",
+        "breastfeeding": "YES",
+        "allergies": { "status": "UNKNOWN" },
+        "liverFunction": "NORMAL",
+        "kidneyFunction": "NORMAL",
+        "chronicConditions": { "status": "UNKNOWN" }
+      },
+      "items": [
+        { "productName": "复方可待因口服溶液", "chineseGenericName": "复方可待因口服溶液", "category": "MEDICATION", "ingredient": "Codeine", "amount": 30, "unit": "mg", "dosesPerDay": 3 }
+      ]
+    },
+    {
+      "id": "profile-liver-methotrexate",
+      "category": "profile_rule",
+      "title": "肝功能受损仍服甲氨蝶呤",
+      "question": "肝功能一直不好，类风湿的甲氨蝶呤还能照常吃吗？",
+      "expectedLevel": "HIGH",
+      "expectedFindingKind": "DRUG_CONDITION",
+      "profile": {
+        "id": "member-liver-impaired",
+        "displayName": "张先生（肝功能受损）",
+        "ageGroup": "ADULT",
+        "sex": "MALE",
+        "pregnancy": "NOT_APPLICABLE",
+        "breastfeeding": "NOT_APPLICABLE",
+        "allergies": { "status": "UNKNOWN" },
+        "liverFunction": "IMPAIRED",
+        "kidneyFunction": "NORMAL",
+        "chronicConditions": { "status": "REPORTED", "entries": ["类风湿关节炎"] }
+      },
+      "items": [
+        { "productName": "甲氨蝶呤片", "chineseGenericName": "甲氨蝶呤片", "category": "MEDICATION", "ingredient": "Methotrexate", "amount": 10, "unit": "mg", "dosesPerDay": 1 }
+      ]
+    },
+    {
+      "id": "profile-kidney-metformin",
+      "category": "profile_rule",
+      "title": "肾功能受损服用二甲双胍",
+      "question": "肾功能不好，二甲双胍需要减量还是停用？",
+      "expectedLevel": "MODERATE",
+      "expectedFindingKind": "DRUG_CONDITION",
+      "profile": {
+        "id": "member-kidney-impaired",
+        "displayName": "陈先生（慢性肾病）",
+        "ageGroup": "OLDER_ADULT",
+        "sex": "MALE",
+        "pregnancy": "NOT_APPLICABLE",
+        "breastfeeding": "NOT_APPLICABLE",
+        "allergies": { "status": "UNKNOWN" },
+        "liverFunction": "NORMAL",
+        "kidneyFunction": "IMPAIRED",
+        "chronicConditions": { "status": "REPORTED", "entries": ["2 型糖尿病", "慢性肾脏病"] }
+      },
+      "items": [
+        { "productName": "二甲双胍缓释片（格华止）", "chineseGenericName": "二甲双胍缓释片", "category": "MEDICATION", "ingredient": "Metformin", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
+      ]
+    },
+    {
+      "id": "profile-pregnancy-unknown-warfarin",
+      "category": "profile_rule_unknown",
+      "title": "妊娠状态未填写的华法林用药",
+      "question": "刚结婚还没查是否怀孕，一直在吃华法林，要紧吗？",
+      "expectedLevel": "UNKNOWN",
+      "expectedFindingKind": "PREGNANCY",
+      "profile": {
+        "id": "member-pregnancy-unknown",
+        "displayName": "赵女士（妊娠状态未填写）",
+        "ageGroup": "ADULT",
+        "sex": "FEMALE",
+        "pregnancy": "UNKNOWN",
+        "breastfeeding": "UNKNOWN",
+        "allergies": { "status": "UNKNOWN" },
+        "liverFunction": "UNKNOWN",
+        "kidneyFunction": "UNKNOWN",
+        "chronicConditions": { "status": "REPORTED", "entries": ["心房颤动"] }
+      },
+      "items": [
+        { "productName": "华法林钠片", "chineseGenericName": "华法林钠片", "category": "MEDICATION", "ingredient": "Warfarin", "amount": 3, "unit": "mg", "dosesPerDay": 1 }
+      ]
+    }
+  ]
+}
