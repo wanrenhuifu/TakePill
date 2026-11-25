@@ -26,9 +26,10 @@ const { local, demo } = vi.hoisted(() => {
     const profiles = table<FamilyProfile>(row => row.id);
     const cabinetItems = table<CabinetItem>(row => row.id);
     const actionProposals = table<ProposalRecord & { visibleTo: string[] }>(row => row.batch.batchId);
+    const chatSessions = table<{ id: string; profileId: string }>(row => row.id);
     let queue: Promise<unknown> = Promise.resolve();
     return {
-      profiles, cabinetItems, actionProposals,
+      profiles, cabinetItems, actionProposals, chatSessions,
       transaction<T>(_mode: 'rw', ...tablesAndTask: [...{ rows: Map<string, unknown> }[], () => Promise<T>]) {
         const task = tablesAndTask.pop() as () => Promise<T>;
         const tables = tablesAndTask as { rows: Map<string, unknown> }[];
@@ -46,7 +47,7 @@ const { local, demo } = vi.hoisted(() => {
         queue = result.catch(() => undefined);
         return result;
       },
-      reset() { profiles.rows.clear(); cabinetItems.rows.clear(); actionProposals.rows.clear(); },
+      reset() { profiles.rows.clear(); cabinetItems.rows.clear(); actionProposals.rows.clear(); chatSessions.rows.clear(); },
     };
   }
   return { local: makeDb(), demo: makeDb() };
@@ -90,6 +91,20 @@ beforeEach(async () => {
 });
 
 describe('action proposals', () => {
+  it('binds a pending card to its original conversation and rejects missing or foreign conversations', async () => {
+    const draft = proposal([add], { sessionId: 'conversation' });
+    await expect(saveProposal(draft)).rejects.toThrow('原对话');
+    await local.chatSessions.add({ id: 'conversation', profileId: bob.id });
+    await expect(saveProposal(draft)).rejects.toThrow('原对话');
+    expect(local.cabinetItems.rows.size).toBe(1);
+    await local.chatSessions.put({ id: 'conversation', profileId: alice.id });
+    const saved = await saveProposal(draft);
+    expect(saved.sessionId).toBe('conversation');
+    expect(local.cabinetItems.rows.size).toBe(1);
+    await expect(executeProposal({ ...saved, sessionId: 'foreign' }, saved.batch)).rejects.toThrow('找不到');
+    await executeProposal(saved, saved.batch);
+    expect(local.cabinetItems.rows.size).toBe(2);
+  });
   it('keeps guest drafts isolated, creates dependencies first and shows receipts to an affected owner', async () => {
     const record = await saveProposal(proposal([{ ...add, member: created }, create, { ...remind, member: created }], { ownerId: null }));
     const guest = proposal([create], { ownerId: null });

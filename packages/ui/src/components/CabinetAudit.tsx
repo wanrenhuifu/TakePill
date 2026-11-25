@@ -51,7 +51,7 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
           所有计算都在浏览器内完成，风险颜色只来自确定性结果。
         </p>
         <ol className="start-steps">
-          <li className="start-step"><b>STEP 01</b><span>在顶栏选择或新建家庭成员档案</span></li>
+          <li className="start-step"><b>STEP 01</b><span>在左侧选择成员，或进入成员档案管理建档</span></li>
           <li className="start-step"><b>STEP 02</b><span>核对药品成分、单次剂量和每日频次</span></li>
           <li className="start-step"><b>STEP 03</b><span>查看红、黄、绿、灰四级风险与证据</span></li>
         </ol>

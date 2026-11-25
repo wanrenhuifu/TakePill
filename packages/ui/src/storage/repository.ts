@@ -1,15 +1,62 @@
-import { CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, type CabinetItem, type FamilyProfile } from '@pillclear/shared';
-import { localDb, type ChatMessageRecord, type ConfigRecord } from './db';
+import { CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, FsmStateSchema, NonBlankTextSchema, TimestampSchema, type CabinetItem, type FamilyProfile } from '@pillclear/shared';
+import { GUEST_CHAT_OWNER, localDb, type ChatMessageRecord, type ConfigRecord } from './db';
 
 async function requireProfile(profileId: string): Promise<void> {
   if (!(await localDb.profiles.get(profileId))) throw new Error('找不到该成员档案。');
 }
 
+const sessionMessages = (profileId: string, sessionId: string) =>
+  localDb.chatMessages.where('[profileId+sessionId]').equals([profileId, sessionId]);
+
+function validateSnapshot<T extends ChatMessageRecord>(message: T): T {
+  if (message.state === undefined) return message;
+  const state = FsmStateSchema.parse(message.state);
+  if (state.profileId !== message.profileId || (state.status !== 'BLOCKED' && state.status !== 'COMPLETE' && state.phase !== 'CITED_EXPLANATION')) {
+    throw new Error('只能归档当前成员的检查结果。');
+  }
+  return { ...message, state };
+}
+
+async function appendSessionMessage(message: ChatMessageRecord & { sessionId: string }, options?: { create?: boolean }) {
+  const { profileId, sessionId, createdAt } = message;
+  if (EntityIdSchema.parse(sessionId) !== sessionId) throw new Error('无效的对话编号。');
+  TimestampSchema.parse(createdAt);
+  const validated = validateSnapshot(message);
+  return localDb.transaction('rw', localDb.profiles, localDb.chatSessions, localDb.chatMessages, async () => {
+    if (profileId !== GUEST_CHAT_OWNER) await requireProfile(profileId);
+    const session = await localDb.chatSessions.get(sessionId);
+    if (session && session.profileId !== profileId) throw new Error('找不到该成员的对话。');
+    if (session) {
+      if (options?.create) throw new Error('对话编号已被使用。');
+      if (Date.parse(createdAt) > Date.parse(session.updatedAt)) await localDb.chatSessions.put({ ...session, updatedAt: createdAt });
+    } else {
+      if (!options?.create) throw new Error('对话已不存在。');
+      const title = Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 36).join('') || '新对话';
+      await localDb.chatSessions.add({ id: sessionId, profileId, title, createdAt, updatedAt: createdAt });
+    }
+    return localDb.chatMessages.add(validated);
+  });
+}
+
 export const repository = {
   profiles: {
     list: () => localDb.profiles.toArray(),
-    save: async (profile: FamilyProfile) => localDb.profiles.put(FamilyProfileSchema.parse(profile)),
-    remove: (id: string) => localDb.profiles.delete(id),
+    save: async (profile: FamilyProfile) => {
+      const validated = FamilyProfileSchema.parse(profile);
+      if (validated.id === GUEST_CHAT_OWNER) throw new Error('此成员编号为系统保留。');
+      return localDb.profiles.put(validated);
+    },
+    remove: async (id: string) => {
+      if (id === GUEST_CHAT_OWNER) throw new Error('找不到该成员档案。');
+      await localDb.transaction('rw', [localDb.profiles, localDb.cabinetItems, localDb.chatMessages, localDb.chatSessions, localDb.actionProposals], async () => {
+        await localDb.cabinetItems.where('profileId').equals(id).delete();
+        await localDb.chatMessages.where('profileId').equals(id).delete();
+        await localDb.chatSessions.where('profileId').equals(id).delete();
+        // A receipt can expose the deleted member's intake, profile or schedule even when another member owns it.
+        await localDb.actionProposals.filter(proposal => proposal.ownerId === id || proposal.receipt?.memberIds.includes(id) === true).delete();
+        await localDb.profiles.delete(id);
+      });
+    },
   },
   cabinet: {
     list: (profileId: string) => localDb.cabinetItems.where('profileId').equals(profileId).toArray(),
@@ -34,11 +81,45 @@ export const repository = {
     },
   },
   chat: {
-    list: (profileId: string) => localDb.chatMessages.where('profileId').equals(profileId).sortBy('createdAt'),
-    append: async (message: ChatMessageRecord) => localDb.transaction('rw', localDb.profiles, localDb.chatMessages, async () => {
-      await requireProfile(message.profileId);
-      return localDb.chatMessages.add(message);
+    list: (profileId: string) => localDb.chatMessages.where('profileId').equals(profileId)
+      .filter(message => message.profileId !== GUEST_CHAT_OWNER).sortBy('createdAt'),
+    append: async (message: ChatMessageRecord) => {
+      if (message.profileId === GUEST_CHAT_OWNER) throw new Error('找不到该成员档案。');
+      if (message.sessionId !== undefined) return appendSessionMessage({ ...message, sessionId: message.sessionId });
+      return localDb.transaction('rw', localDb.profiles, localDb.chatMessages, async () => {
+        await requireProfile(message.profileId);
+        return localDb.chatMessages.add(validateSnapshot(message));
+      });
+    },
+  },
+  sessions: {
+    list: async (profileId: string) => (await localDb.chatSessions.where('profileId').equals(profileId).toArray())
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id)),
+    messages: (profileId: string, sessionId: string) => localDb.transaction('r', localDb.chatSessions, localDb.chatMessages, async () => {
+      if ((await localDb.chatSessions.get(sessionId))?.profileId !== profileId) return [];
+      return (await sessionMessages(profileId, sessionId).toArray())
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id ?? 0) - (b.id ?? 0));
     }),
+    append: appendSessionMessage,
+    rename: async (profileId: string, sessionId: string, title: string) => {
+      const validated = NonBlankTextSchema.parse(title);
+      await localDb.transaction('rw', localDb.chatSessions, async () => {
+        const session = await localDb.chatSessions.get(sessionId);
+        if (!session || session.profileId !== profileId) throw new Error('找不到该成员的对话。');
+        await localDb.chatSessions.put({ ...session, title: validated });
+      });
+    },
+    remove: async (profileId: string, sessionId: string) => {
+      await localDb.transaction('rw', localDb.chatSessions, localDb.chatMessages, localDb.actionProposals, async () => {
+        const session = await localDb.chatSessions.get(sessionId);
+        if (!session) return;
+        if (session.profileId !== profileId) throw new Error('找不到该成员的对话。');
+        const ownerId = profileId === GUEST_CHAT_OWNER ? null : profileId;
+        await sessionMessages(profileId, sessionId).delete();
+        await localDb.actionProposals.where('sessionId').equals(sessionId).filter(proposal => proposal.ownerId === ownerId).delete();
+        await localDb.chatSessions.delete(sessionId);
+      });
+    },
   },
   config: {
     read: async <T>(key: string): Promise<T | undefined> => (await localDb.appConfig.get(key))?.value as T | undefined,

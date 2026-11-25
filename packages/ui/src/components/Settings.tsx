@@ -100,7 +100,7 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
         </fieldset>
         <div className="warning-card">
           <strong>隐私提醒</strong>
-          <p>配置与 API Key 只保存在当前浏览器。默认情况下，浏览器只会把本次图片或筛选后的风险证据直接发送给你配置的服务，不经过 PillClear 服务器；只有你主动勾选上面的转发选项并保存后，请求才会经本站无状态转发层转给白名单服务。档案、完整药箱和对话不会发送。请只使用你信任的服务，上传前注意遮住图片里的个人信息。</p>
+          <p>配置与 API Key 只保存在当前浏览器。默认情况下，浏览器会把本次确认发送的图片、筛选后的风险证据，或生成操作草稿所需的本条指令发送给你配置的服务。指令中若包含健康信息，也会随该条指令发送。只有你主动开启转发并保存后，请求才会经过本站。不会附带已保存的档案、完整药箱或聊天历史。请只使用你信任的服务，上传前注意遮住图片里的个人信息。</p>
           <p>默认直连要求模型端点允许浏览器跨域访问（CORS）；连不上时不会自动改走代理。只有你明确勾选并保存后才会使用转发，本地检查始终可用。</p>
         </div>
         <button type="submit" className="button button-primary" disabled={loading || saving}>{loading ? '正在读取设置…' : saving ? '正在保存…' : '保存到本机'}</button>

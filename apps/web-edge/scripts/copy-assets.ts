@@ -1,4 +1,5 @@
 import { copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,10 +8,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const source = resolve(root, 'packages/core/assets/pillclear.db.gz');
 const assetsDir = resolve(root, 'apps/web-edge/public/assets');
 const target = resolve(assetsDir, 'pillclear.db.gz');
-const wasmSource = resolve(root, 'node_modules/.pnpm/sql.js@1.13.0/node_modules/sql.js/dist/sql-wasm.wasm');
-const wasmTarget = resolve(assetsDir, 'sql-wasm.wasm');
-const jsSource = resolve(root, 'node_modules/.pnpm/sql.js@1.13.0/node_modules/sql.js/dist/sql-wasm.js');
+const resolvePackage = createRequire(import.meta.url).resolve;
+const jsSource = resolvePackage('sql.js/dist/sql-wasm.js');
+const wasmSource = resolve(dirname(jsSource), 'sql-wasm.wasm');
 const jsTarget = resolve(assetsDir, 'sql-wasm.js');
+const wasmTarget = resolve(assetsDir, 'sql-wasm.wasm');
 const gzipMagic = [0x1f, 0x8b] as const;
 
 const bytes = await readFile(source);

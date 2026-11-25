@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prebuild": "tsx scripts/copy-assets.ts",
-    "build": "vite build && tsx scripts/check-dist.ts",
-    "dev": "vite",
+    "assets:prepare": "tsx scripts/copy-assets.ts",
+    "build": "pnpm run assets:prepare && vite build && tsx scripts/build-pages.ts && tsx scripts/check-dist.ts",
+    "dev": "pnpm run assets:prepare && vite",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "pnpm run assets:prepare && vitest run --passWithNoTests"
   },
   "dependencies": {
     "@hono/node-server": "1.19.19",

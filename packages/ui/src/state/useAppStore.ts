@@ -19,8 +19,10 @@ export interface AppState {
   storageError: string | null;
   setTab: (tab: UiTab) => void;
   load: (preferredProfileId?: string) => Promise<void>;
+  refreshCabinet: () => Promise<void>;
   selectProfile: (id: string) => Promise<void>;
   saveProfile: (profile: FamilyProfile) => Promise<void>;
+  removeProfile: (id: string) => Promise<void>;
   saveCabinetItem: (item: CabinetItem) => Promise<void>;
   removeCabinetItem: (id: string) => Promise<void>;
   appendChat: (message: ChatMessageRecord) => Promise<void>;
@@ -32,6 +34,7 @@ export const useAppStore = create<AppState>((set, get) => {
   const memberTasks = new Map<string, Promise<void>>();
   let profileTasks = Promise.resolve();
   let loadRequest = 0;
+  let refreshRequest = 0;
 
   const isCurrent = (id: string, epoch: number) => {
     const state = get();
@@ -127,6 +130,46 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
     },
+    refreshCabinet: async () => {
+      const request = ++refreshRequest;
+      const startEpoch = get().profileEpoch;
+      set({ loading: true, analysis: null, storageError: null });
+      let memberLoad: Promise<void> | undefined;
+      try {
+        await withProfiles(async () => {
+          if (request !== refreshRequest) return;
+          const profiles = await repository.profiles.list();
+          if (request !== refreshRequest) return;
+          set({ profiles });
+          // The member may have switched while reading profiles. Never restore the old selection.
+          const { activeProfileId: id, profileEpoch: epoch } = get();
+          if (id === null) {
+            set({ loading: false });
+            return;
+          }
+          if (!profiles.some((profile) => profile.id === id)) {
+            memberLoad = activate(profiles[0]?.id ?? null);
+            return;
+          }
+          set({ loading: true, analysis: null });
+          const current = () => request === refreshRequest && isCurrent(id, epoch);
+          memberLoad = forMember(id, async () => {
+            if (!current()) return;
+            try {
+              const cabinet = await repository.cabinet.list(id);
+              if (current()) set({ cabinet, analysis: null, loading: false, storageError: null });
+            } catch {
+              if (current()) set({ cabinet: [], analysis: null, loading: false, storageError: '无法重新读取本地药箱，请重试读取。' });
+            }
+          });
+        });
+        await memberLoad;
+      } catch {
+        if (request === refreshRequest && get().profileEpoch === startEpoch) {
+          set({ loading: false, storageError: '无法重新读取本地成员档案，请重试读取。' });
+        }
+      }
+    },
     selectProfile: async (id) => {
       if (!get().profiles.some((profile) => profile.id === id)) return;
       if (get().activeProfileId !== id || get().storageError) await activate(id);
@@ -143,6 +186,17 @@ export const useAppStore = create<AppState>((set, get) => {
         set(activeProfileId === validated.id ? { profiles: updated, analysis: null } : { profiles: updated });
         if (activeProfileId === null) memberLoad = activate(validated.id);
       });
+      await memberLoad;
+    },
+    removeProfile: async (id) => {
+      let memberLoad: Promise<void> | undefined;
+      await forMember(id, () => withProfiles(async () => {
+        await repository.profiles.remove(id);
+        const { profiles, activeProfileId } = get();
+        const remaining = profiles.filter((profile) => profile.id !== id);
+        set({ profiles: remaining });
+        if (activeProfileId === id) memberLoad = activate(remaining[0]?.id ?? null);
+      }));
       await memberLoad;
     },
     saveCabinetItem: (item) => updateMember('cabinet', () => repository.cabinet.save(item), item.profileId),

@@ -1,346 +1,1651 @@
 {
-  "version": 1,
-  "now": "2026-11-24T00:00:00Z",
+  "version": 2,
+  "now": "2026-11-25T00:00:00Z",
   "cases": [
     {
-      "id": "dup-cold-tylenol",
-      "category": "duplicate_acetaminophen",
-      "title": "感冒药叠加：必理通加量后同服感冒灵",
-      "question": "感冒了，必理通一次吃 2 片、一天 4 次，还能再冲一包复方感冒灵颗粒吗？",
+      "id": "dose-acetaminophen-over-limit",
+      "category": "dose",
+      "title": "复方感冒药叠加对乙酰氨基酚超量",
+      "question": "两种测试配方都含对乙酰氨基酚，按这个用法一天会不会超量？",
+      "items": [
+        {
+          "productName": "合成对乙酰氨基酚配方 A",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 1000,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 3
+        },
+        {
+          "productName": "合成复方感冒药（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 500,
+              "unit": "mg"
+            },
+            {
+              "name": "caffeine",
+              "amount": 25,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 3
+        }
+      ],
       "expectedLevel": "HIGH",
-      "expectedFindingKind": "DUPLICATE_INGREDIENT",
-      "items": [
-        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 1000, "unit": "mg", "dosesPerDay": 4 },
-        { "productName": "复方感冒灵颗粒", "chineseGenericName": "感冒灵颗粒", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 200, "unit": "mg", "dosesPerDay": 3 }
-      ]
+      "expectedFinding": {
+        "kind": "DUPLICATE_INGREDIENT",
+        "level": "HIGH"
+      },
+      "dose": {
+        "ingredient": "acetaminophen",
+        "status": "ABOVE_LIMIT",
+        "total": 4500,
+        "limit": 4000,
+        "contributions": [
+          {
+            "amount": 3000,
+            "unit": "mg"
+          },
+          {
+            "amount": 1500,
+            "unit": "mg"
+          }
+        ]
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "acetaminophen",
+            "sourceIds": [
+              "DDInter14"
+            ]
+          },
+          {
+            "name": "caffeine",
+            "sourceIds": [
+              "DDInter263"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "acetaminophen",
+              "acetaminophen"
+            ],
+            "rows": []
+          },
+          {
+            "names": [
+              "acetaminophen",
+              "caffeine"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "UNKNOWN",
+                "sourceRecord": "R:24293",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
     },
     {
-      "id": "dup-tylenol-er-extra",
-      "category": "duplicate_acetaminophen",
-      "title": "退烧心切：泰诺林加量再叠复方氨酚烷胺",
-      "question": "泰诺林缓释片我一次吃 2 片、一天 3 次，鼻塞还想加复方氨酚烷胺片，会不会重复？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DUPLICATE_INGREDIENT",
+      "id": "dose-acetaminophen-reduction",
+      "category": "dose",
+      "title": "对乙酰氨基酚减量回归：恰好回到日阈值",
+      "question": "这两种测试配方按当前用法一起使用，需要注意什么？",
       "items": [
-        { "productName": "泰诺林（对乙酰氨基酚缓释片）", "chineseGenericName": "对乙酰氨基酚缓释片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 1300, "unit": "mg", "dosesPerDay": 3 },
-        { "productName": "复方氨酚烷胺片", "chineseGenericName": "复方氨酚烷胺片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 250, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "dup-three-products-4800",
-      "category": "duplicate_acetaminophen",
-      "title": "三种感冒药同吃，对乙酰氨基酚一天 4.8 克",
-      "question": "三种感冒药一起吃，算下来对乙酰氨基酚一天 4800 毫克，是不是已经超量了？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DUPLICATE_INGREDIENT",
-      "items": [
-        { "productName": "泰诺林（对乙酰氨基酚缓释片）", "chineseGenericName": "对乙酰氨基酚缓释片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 650, "unit": "mg", "dosesPerDay": 3 },
-        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 500, "unit": "mg", "dosesPerDay": 3 },
-        { "productName": "复方对乙酰氨基酚片（Ⅱ）", "chineseGenericName": "复方对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 450, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "major-dolutegravir-calcium",
-      "category": "ddinter_major",
-      "title": "多替拉韦与碳酸钙同服",
-      "question": "服用多替拉韦期间，随餐补碳酸钙会不会影响抗病毒效果？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "碳酸钙 D3 片", "chineseGenericName": "碳酸钙片", "category": "MEDICATION", "ingredient": "Calcium carbonate", "amount": 600, "unit": "mg", "dosesPerDay": 1 }
-      ]
-    },
-    {
-      "id": "major-dolutegravir-iron",
-      "category": "ddinter_major",
-      "title": "多替拉韦与补铁剂同服",
-      "question": "多替拉韦和补铁片一起吃，需要间隔几个小时吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "琥珀酸亚铁片", "chineseGenericName": "琥珀酸亚铁片", "category": "MEDICATION", "ingredient": "Iron", "amount": 100, "unit": "mg", "dosesPerDay": 1 }
-      ]
-    },
-    {
-      "id": "major-dolutegravir-aluminum",
-      "category": "ddinter_major",
-      "title": "多替拉韦与氢氧化铝同服",
-      "question": "吃多替拉韦时胃不舒服，能同时嚼氢氧化铝片吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "氢氧化铝片", "chineseGenericName": "氢氧化铝片", "category": "MEDICATION", "ingredient": "Aluminum hydroxide", "amount": 500, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "major-dolutegravir-attapulgite",
-      "category": "ddinter_major",
-      "title": "多替拉韦与凹凸棒石止泻药同服",
-      "question": "拉肚子了，多替拉韦能和凹凸棒石散一起吃吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "多替拉韦钠片（特威凯）", "chineseGenericName": "多替拉韦钠片", "category": "MEDICATION", "ingredient": "Dolutegravir", "amount": 50, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "凹凸棒石散（止泻药）", "chineseGenericName": "凹凸棒石散", "category": "MEDICATION", "ingredient": "Attapulgite", "amount": 1, "unit": "g", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "moderate-acarbose-levothyroxine",
-      "category": "ddinter_moderate",
-      "title": "阿卡波糖与左甲状腺素同服",
-      "question": "阿卡波糖和优甲乐一起吃，会不会影响甲状腺药的吸收？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "阿卡波糖片（拜唐苹）", "chineseGenericName": "阿卡波糖片", "category": "MEDICATION", "ingredient": "Acarbose", "amount": 50, "unit": "mg", "dosesPerDay": 3 },
-        { "productName": "左甲状腺素钠片（优甲乐）", "chineseGenericName": "左甲状腺素钠片", "category": "MEDICATION", "ingredient": "Levothyroxine", "amount": 50, "unit": "mcg", "dosesPerDay": 1 }
-      ]
-    },
-    {
-      "id": "moderate-rabeprazole-levothyroxine",
-      "category": "ddinter_moderate",
-      "title": "雷贝拉唑与左甲状腺素同服",
-      "question": "雷贝拉唑和左甲状腺素一起服用，需要调整服药时间吗？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "雷贝拉唑钠肠溶片（波利特）", "chineseGenericName": "雷贝拉唑钠肠溶片", "category": "MEDICATION", "ingredient": "Rabeprazole", "amount": 20, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "左甲状腺素钠片（优甲乐）", "chineseGenericName": "左甲状腺素钠片", "category": "MEDICATION", "ingredient": "Levothyroxine", "amount": 50, "unit": "mcg", "dosesPerDay": 1 }
-      ]
-    },
-    {
-      "id": "moderate-betamethasone-ibuprofen",
-      "category": "ddinter_moderate",
-      "title": "倍他米松与布洛芬同用",
-      "question": "关节痛吃布洛芬，同时还在用倍他米松，胃肠道风险要注意什么？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "倍他米松片", "chineseGenericName": "倍他米松片", "category": "MEDICATION", "ingredient": "Betamethasone", "amount": 0.5, "unit": "mg", "dosesPerDay": 2 },
-        { "productName": "布洛芬缓释胶囊（芬必得）", "chineseGenericName": "布洛芬缓释胶囊", "category": "MEDICATION", "ingredient": "Ibuprofen", "amount": 400, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "moderate-aprepitant-ibuprofen",
-      "category": "ddinter_moderate",
-      "title": "阿瑞匹坦与布洛芬同用",
-      "question": "化疗止吐用阿瑞匹坦，头痛还能吃布洛芬吗？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_DRUG",
-      "items": [
-        { "productName": "阿瑞匹坦胶囊（止敏吐）", "chineseGenericName": "阿瑞匹坦胶囊", "category": "MEDICATION", "ingredient": "Aprepitant", "amount": 125, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "布洛芬缓释胶囊（芬必得）", "chineseGenericName": "布洛芬缓释胶囊", "category": "MEDICATION", "ingredient": "Ibuprofen", "amount": 400, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "statin-atorvastatin-red-yeast",
-      "category": "statin_red_yeast",
-      "title": "阿托伐他汀加红曲米保健品",
-      "question": "吃阿托伐他汀降血脂，还能同时吃红曲米胶囊吗？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_SUPPLEMENT",
-      "items": [
-        { "productName": "阿托伐他汀钙片（立普妥）", "chineseGenericName": "阿托伐他汀钙片", "category": "MEDICATION", "ingredient": "Atorvastatin", "amount": 20, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "红曲米胶囊（进口保健品）", "chineseGenericName": "红曲米胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 600, "unit": "mg", "dosesPerDay": 2 }
-      ]
-    },
-    {
-      "id": "statin-lipitor-xuezhikang",
-      "category": "statin_red_yeast",
-      "title": "立普妥与血脂康重复降脂",
-      "question": "立普妥和血脂康胶囊一起吃，是不是重复降脂了？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_SUPPLEMENT",
-      "items": [
-        { "productName": "阿托伐他汀钙片（立普妥）", "chineseGenericName": "阿托伐他汀钙片", "category": "MEDICATION", "ingredient": "Atorvastatin", "amount": 10, "unit": "mg", "dosesPerDay": 1 },
-        { "productName": "血脂康胶囊", "chineseGenericName": "血脂康胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 300, "unit": "mg", "dosesPerDay": 2 }
-      ]
-    },
-    {
-      "id": "unknown-mystery-herb-alone",
-      "category": "unknown_coverage",
-      "title": "成分不明的进口草药胶囊",
-      "question": "朋友推荐的进口草药胶囊，成分表只写 mystery-herb，安全吗？",
+        {
+          "productName": "合成对乙酰氨基酚配方 C",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 1000,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 3
+        },
+        {
+          "productName": "合成复方感冒药（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 1000,
+              "unit": "mg"
+            },
+            {
+              "name": "caffeine",
+              "amount": 25,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
       "expectedLevel": "UNKNOWN",
-      "expectedFindingKind": "COVERAGE_GAP",
-      "items": [
-        { "productName": "进口草药胶囊（mystery-herb）", "chineseGenericName": null, "category": "SUPPLEMENT", "ingredient": "mystery-herb", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
-      ]
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE"
+      },
+      "dose": {
+        "ingredient": "acetaminophen",
+        "status": "WITHIN_LIMIT",
+        "total": 4000,
+        "limit": 4000,
+        "contributions": [
+          {
+            "amount": 3000,
+            "unit": "mg"
+          },
+          {
+            "amount": 1000,
+            "unit": "mg"
+          }
+        ],
+        "previousCandidateAmount": 1500,
+        "previousTotal": 4500
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "acetaminophen",
+            "sourceIds": [
+              "DDInter14"
+            ]
+          },
+          {
+            "name": "caffeine",
+            "sourceIds": [
+              "DDInter263"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "acetaminophen",
+              "acetaminophen"
+            ],
+            "rows": []
+          },
+          {
+            "names": [
+              "acetaminophen",
+              "caffeine"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "UNKNOWN",
+                "sourceRecord": "R:24293",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      },
+      "note": "同一合成配方减量后，累计从 4500 mg 回到 4000 mg，超量红灯消失；整体仍为灰灯。"
     },
     {
-      "id": "unknown-chinese-patent-medicine",
-      "category": "unknown_coverage",
-      "title": "未收录中成药牛黄清心丸",
-      "question": "牛黄清心丸能不能长期吃？本地药库查不到它的成分数据。",
-      "expectedLevel": "UNKNOWN",
-      "expectedFindingKind": "COVERAGE_GAP",
+      "id": "dose-synthetic-mixed-unit-regression",
+      "category": "dose",
+      "title": "两种合成复方混用：毫克与克累计超量",
+      "question": "这个合成复方按当前用法一起使用，需要注意什么？",
       "items": [
-        { "productName": "牛黄清心丸（复方）", "chineseGenericName": "牛黄清心丸", "category": "UNKNOWN", "ingredient": "牛黄清心丸（复方提取物）", "amount": 3, "unit": "g", "dosesPerDay": 2 }
-      ]
+        {
+          "productName": "合成复方基准配方",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 2000,
+              "unit": "mg"
+            },
+            {
+              "name": "caffeine",
+              "amount": 50,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "合成复方候选配方（克单位）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 3,
+              "unit": "g"
+            },
+            {
+              "name": "caffeine",
+              "amount": 50,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "HIGH",
+      "expectedFinding": {
+        "kind": "DUPLICATE_INGREDIENT",
+        "level": "HIGH"
+      },
+      "dose": {
+        "ingredient": "acetaminophen",
+        "status": "ABOVE_LIMIT",
+        "total": 5000,
+        "limit": 4000,
+        "contributions": [
+          {
+            "amount": 2000,
+            "unit": "mg"
+          },
+          {
+            "amount": 3,
+            "unit": "g"
+          }
+        ]
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "acetaminophen",
+            "sourceIds": [
+              "DDInter14"
+            ]
+          },
+          {
+            "name": "caffeine",
+            "sourceIds": [
+              "DDInter263"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "acetaminophen",
+              "caffeine"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "UNKNOWN",
+                "sourceRecord": "R:24293",
+                "relation": "interacts_with"
+              }
+            ]
+          },
+          {
+            "names": [
+              "acetaminophen",
+              "acetaminophen"
+            ],
+            "rows": []
+          },
+          {
+            "names": [
+              "caffeine",
+              "caffeine"
+            ],
+            "rows": []
+          }
+        ]
+      },
+      "note": "合成配方仅用于测试，不代表真实品牌组成或用药建议。"
     },
     {
-      "id": "unknown-acetaminophen-plus-herb",
-      "category": "unknown_coverage",
-      "title": "对乙酰氨基酚叠加上未收录草药",
-      "question": "感冒药（对乙酰氨基酚）和这个成分不明的草药胶囊能一起吃吗？",
-      "expectedLevel": "UNKNOWN",
-      "expectedFindingKind": "COVERAGE_GAP",
+      "id": "dose-ibuprofen-repeat-unknown",
+      "category": "dose",
+      "title": "布洛芬重复但缺少日剂量上限",
+      "question": "这两种测试配方按当前用法一起使用，需要注意什么？",
       "items": [
-        { "productName": "必理通（对乙酰氨基酚片）", "chineseGenericName": "对乙酰氨基酚片", "category": "MEDICATION", "ingredient": "acetaminophen", "amount": 500, "unit": "mg", "dosesPerDay": 2 },
-        { "productName": "进口草药胶囊（mystery-herb）", "chineseGenericName": null, "category": "SUPPLEMENT", "ingredient": "mystery-herb", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
-      ]
+        {
+          "productName": "合成布洛芬配方 A",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Ibuprofen",
+              "amount": 200,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        },
+        {
+          "productName": "合成布洛芬配方 B（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Ibuprofen",
+              "amount": 200,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE"
+      },
+      "dose": {
+        "ingredient": "Ibuprofen",
+        "status": "UNKNOWN",
+        "total": null,
+        "limit": null,
+        "contributions": [
+          {
+            "amount": 400,
+            "unit": "mg"
+          },
+          {
+            "amount": 400,
+            "unit": "mg"
+          }
+        ]
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Ibuprofen",
+            "sourceIds": [
+              "DDInter900"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Ibuprofen",
+              "Ibuprofen"
+            ],
+            "rows": []
+          }
+        ]
+      }
     },
     {
-      "id": "unknown-red-yeast-alone",
-      "category": "unknown_coverage",
-      "title": "单吃红曲米保健品",
-      "question": "血脂偏高，只吃红曲米保健品可以吗？",
-      "expectedLevel": "UNKNOWN",
+      "id": "dose-loratadine-repeat-unknown",
+      "category": "dose",
+      "title": "氯雷他定重复但缺少日剂量上限",
+      "question": "这两种测试配方按当前用法一起使用，需要注意什么？",
       "items": [
-        { "productName": "红曲米胶囊（进口保健品）", "chineseGenericName": "红曲米胶囊", "category": "SUPPLEMENT", "ingredient": "Red Yeast Rice", "amount": 600, "unit": "mg", "dosesPerDay": 1 }
-      ]
+        {
+          "productName": "合成氯雷他定配方 A",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Loratadine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "合成氯雷他定配方 B（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Loratadine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE"
+      },
+      "dose": {
+        "ingredient": "Loratadine",
+        "status": "UNKNOWN",
+        "total": null,
+        "limit": null,
+        "contributions": [
+          {
+            "amount": 5,
+            "unit": "mg"
+          },
+          {
+            "amount": 5,
+            "unit": "mg"
+          }
+        ]
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Loratadine",
+            "sourceIds": [
+              "DDInter1091"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Loratadine",
+              "Loratadine"
+            ],
+            "rows": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-amlodipine-clarithromycin",
+      "category": "ddinter",
+      "title": "氨氯地平与克拉霉素",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "氨氯地平",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Amlodipine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "克拉霉素（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Clarithromycin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "MODERATE",
+        "sourceReference": "A:5098"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Amlodipine",
+            "sourceIds": [
+              "DDInter79"
+            ]
+          },
+          {
+            "name": "Clarithromycin",
+            "sourceIds": [
+              "DDInter393"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Amlodipine",
+              "Clarithromycin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MODERATE",
+                "sourceRecord": "A:5098",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-metformin-ciprofloxacin",
+      "category": "ddinter",
+      "title": "二甲双胍与环丙沙星",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "二甲双胍",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Metformin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        },
+        {
+          "productName": "环丙沙星（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Ciprofloxacin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "MODERATE",
+        "sourceReference": "A:3990"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Metformin",
+            "sourceIds": [
+              "DDInter1164"
+            ]
+          },
+          {
+            "name": "Ciprofloxacin",
+            "sourceIds": [
+              "DDInter384"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Metformin",
+              "Ciprofloxacin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MODERATE",
+                "sourceRecord": "A:3990",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-warfarin-clarithromycin",
+      "category": "ddinter",
+      "title": "华法林与克拉霉素",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "华法林",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Warfarin",
+              "amount": 3,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "克拉霉素（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Clarithromycin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "HIGH",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "HIGH",
+        "sourceReference": "A:16025"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Warfarin",
+            "sourceIds": [
+              "DDInter1951"
+            ]
+          },
+          {
+            "name": "Clarithromycin",
+            "sourceIds": [
+              "DDInter393"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Warfarin",
+              "Clarithromycin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MAJOR",
+                "sourceRecord": "A:16025",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-atorvastatin-clarithromycin",
+      "category": "ddinter",
+      "title": "阿托伐他汀与克拉霉素",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "阿托伐他汀",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Atorvastatin",
+              "amount": 20,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "克拉霉素（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Clarithromycin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "HIGH",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "HIGH",
+        "sourceReference": "A:5118"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Atorvastatin",
+            "sourceIds": [
+              "DDInter133"
+            ]
+          },
+          {
+            "name": "Clarithromycin",
+            "sourceIds": [
+              "DDInter393"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Atorvastatin",
+              "Clarithromycin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MAJOR",
+                "sourceRecord": "A:5118",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-glipizide-ciprofloxacin",
+      "category": "ddinter",
+      "title": "格列吡嗪与环丙沙星",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "格列吡嗪",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Glipizide",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "环丙沙星（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Ciprofloxacin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "HIGH",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "HIGH",
+        "sourceReference": "A:15251"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Glipizide",
+            "sourceIds": [
+              "DDInter826"
+            ]
+          },
+          {
+            "name": "Ciprofloxacin",
+            "sourceIds": [
+              "DDInter384"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Glipizide",
+              "Ciprofloxacin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MAJOR",
+                "sourceRecord": "A:15251",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ddinter-levothyroxine-calcium",
+      "category": "ddinter",
+      "title": "左甲状腺素与碳酸钙",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "左甲状腺素",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Levothyroxine",
+              "amount": 50,
+              "unit": "mcg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "碳酸钙（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Calcium carbonate",
+              "amount": 600,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "MODERATE",
+        "sourceReference": "A:22376"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Levothyroxine",
+            "sourceIds": [
+              "DDInter1064"
+            ]
+          },
+          {
+            "name": "Calcium carbonate",
+            "sourceIds": [
+              "DDInter271"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Levothyroxine",
+              "Calcium carbonate"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MODERATE",
+                "sourceRecord": "A:22376",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "supplement-red-yeast-atorvastatin",
+      "category": "supplement",
+      "title": "红曲米与阿托伐他汀",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "阿托伐他汀",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Atorvastatin",
+              "amount": 20,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "红曲米（候选）",
+          "category": "SUPPLEMENT",
+          "ingredients": [
+            {
+              "name": "Red Yeast Rice",
+              "amount": 600,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_SUPPLEMENT",
+        "level": "MODERATE"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Atorvastatin",
+            "sourceIds": [
+              "DDInter133"
+            ]
+          },
+          {
+            "name": "Red Yeast Rice",
+            "sourceIds": [
+              "DSI007133"
+            ]
+          },
+          {
+            "name": "D000070",
+            "sourceIds": [
+              "D000070"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Red Yeast Rice",
+              "Atorvastatin"
+            ],
+            "rows": []
+          },
+          {
+            "names": [
+              "Red Yeast Rice",
+              "D000070"
+            ],
+            "rows": [
+              {
+                "source": "IDISK",
+                "severity": "UNKNOWN",
+                "sourceRecord": "dsi_d:370",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      },
+      "note": "红曲米的类级证据不等同于阿托伐他汀单药的直接研究；不要将其解释为可以通过简单错开服用来规避风险。"
+    },
+    {
+      "id": "supplement-omega3-warfarin",
+      "category": "supplement",
+      "title": "Omega-3 脂肪酸与华法林",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "华法林",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Warfarin",
+              "amount": 3,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "Omega-3 脂肪酸（候选）",
+          "category": "SUPPLEMENT",
+          "ingredients": [
+            {
+              "name": "Omega-3 Fatty Acids",
+              "amount": 1000,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "MODERATE",
+        "sourceReference": "B:1382"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Warfarin",
+            "sourceIds": [
+              "DDInter1951"
+            ]
+          },
+          {
+            "name": "Omega-3 Fatty Acids",
+            "sourceIds": [
+              "DDInter1339",
+              "DSI000049"
+            ]
+          },
+          {
+            "name": "D000053",
+            "sourceIds": [
+              "D000053"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Omega-3 Fatty Acids",
+              "Warfarin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MODERATE",
+                "sourceRecord": "B:1382",
+                "relation": "interacts_with"
+              }
+            ]
+          },
+          {
+            "names": [
+              "Omega-3 Fatty Acids",
+              "D000053"
+            ],
+            "rows": [
+              {
+                "source": "IDISK",
+                "severity": "UNKNOWN",
+                "sourceRecord": "dsi_d:334",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "supplement-ginkgo-warfarin",
+      "category": "supplement",
+      "title": "银杏叶与华法林",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "华法林",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Warfarin",
+              "amount": 3,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "银杏叶（候选）",
+          "category": "SUPPLEMENT",
+          "ingredients": [
+            {
+              "name": "Ginkgo biloba",
+              "amount": 120,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "MODERATE",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "MODERATE",
+        "sourceReference": "B:6645"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Warfarin",
+            "sourceIds": [
+              "DDInter1951"
+            ]
+          },
+          {
+            "name": "Ginkgo biloba",
+            "sourceIds": [
+              "DDInter819",
+              "DSI000073"
+            ]
+          },
+          {
+            "name": "Ginkgo",
+            "sourceIds": [
+              "DSI003519"
+            ]
+          },
+          {
+            "name": "D000011",
+            "sourceIds": [
+              "D000011"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Ginkgo biloba",
+              "Warfarin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "MODERATE",
+                "sourceRecord": "B:6645",
+                "relation": "interacts_with"
+              }
+            ]
+          },
+          {
+            "names": [
+              "Ginkgo",
+              "D000011"
+            ],
+            "rows": [
+              {
+                "source": "IDISK",
+                "severity": "UNKNOWN",
+                "sourceRecord": "dsi_d:187",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "supplement-hypericum-warfarin",
+      "category": "supplement",
+      "title": "贯叶连翘与华法林的证据缺口",
+      "question": "服用华法林时想用圣约翰草（贯叶连翘）保健品，需要留意什么？",
+      "items": [
+        {
+          "productName": "华法林",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Warfarin",
+              "amount": 3,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "贯叶连翘（候选）",
+          "category": "SUPPLEMENT",
+          "ingredients": [
+            {
+              "name": "Hypericum perforatum",
+              "amount": 300,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Warfarin",
+            "sourceIds": [
+              "DDInter1951"
+            ]
+          },
+          {
+            "name": "Hypericum perforatum",
+            "sourceIds": [
+              "DSI000093"
+            ]
+          },
+          {
+            "name": "D000053",
+            "sourceIds": [
+              "D000053"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Hypericum perforatum",
+              "Warfarin"
+            ],
+            "rows": []
+          },
+          {
+            "names": [
+              "Hypericum perforatum",
+              "D000053"
+            ],
+            "rows": [
+              {
+                "source": "IDISK",
+                "severity": "UNKNOWN",
+                "sourceRecord": "dsi_d:427",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      },
+      "note": "没有华法林的直接配对记录不等于安全；本例应明确标示为证据不足。"
+    },
+    {
+      "id": "boundary-acetaminophen-amlodipine-no-threshold",
+      "category": "boundary",
+      "title": "有映射但缺少日剂量阈值",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "氨氯地平",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Amlodipine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "对乙酰氨基酚（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Amlodipine",
+            "sourceIds": [
+              "DDInter79"
+            ]
+          },
+          {
+            "name": "acetaminophen",
+            "sourceIds": [
+              "DDInter14"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "acetaminophen",
+              "Amlodipine"
+            ],
+            "rows": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "boundary-acetaminophen-metformin-unknown-row",
+      "category": "boundary",
+      "title": "相互作用记录本身未分级",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "二甲双胍",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Metformin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        },
+        {
+          "productName": "对乙酰氨基酚（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "acetaminophen",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE",
+        "sourceReference": "A:43876"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Metformin",
+            "sourceIds": [
+              "DDInter1164"
+            ]
+          },
+          {
+            "name": "acetaminophen",
+            "sourceIds": [
+              "DDInter14"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "acetaminophen",
+              "Metformin"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "UNKNOWN",
+                "sourceRecord": "A:43876",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "boundary-loratadine-amlodipine-unknown-row",
+      "category": "boundary",
+      "title": "氯雷他定与氨氯地平的未知等级记录",
+      "question": "这两种药物按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "氨氯地平",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Amlodipine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "氯雷他定（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Loratadine",
+              "amount": 10,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "DRUG_DRUG",
+        "level": "UNKNOWN",
+        "basis": "INSUFFICIENT_EVIDENCE",
+        "sourceReference": "R:24766"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Amlodipine",
+            "sourceIds": [
+              "DDInter79"
+            ]
+          },
+          {
+            "name": "Loratadine",
+            "sourceIds": [
+              "DDInter1091"
+            ]
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Loratadine",
+              "Amlodipine"
+            ],
+            "rows": [
+              {
+                "source": "DDINTER",
+                "severity": "UNKNOWN",
+                "sourceRecord": "R:24766",
+                "relation": "interacts_with"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-lianhua-amlodipine",
+      "category": "unknown",
+      "title": "未收录连花清瘟胶囊与氨氯地平",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "氨氯地平",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Amlodipine",
+              "amount": 5,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "连花清瘟胶囊（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "连花清瘟胶囊",
+              "amount": 1,
+              "unit": "g"
+            }
+          ],
+          "dosesPerDay": 3
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "COVERAGE_GAP",
+        "level": "UNKNOWN",
+        "basis": "UNMAPPED_INGREDIENT"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Amlodipine",
+            "sourceIds": [
+              "DDInter79"
+            ]
+          },
+          {
+            "name": "连花清瘟胶囊",
+            "sourceIds": []
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Amlodipine",
+              "连花清瘟胶囊"
+            ],
+            "rows": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-huoxiang-metformin",
+      "category": "unknown",
+      "title": "未收录藿香正气口服液与二甲双胍",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "二甲双胍",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Metformin",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 2
+        },
+        {
+          "productName": "藿香正气口服液（候选）",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "藿香正气口服液",
+              "amount": 10,
+              "unit": "mL"
+            }
+          ],
+          "dosesPerDay": 2
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "COVERAGE_GAP",
+        "level": "UNKNOWN",
+        "basis": "UNMAPPED_INGREDIENT"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Metformin",
+            "sourceIds": [
+              "DDInter1164"
+            ]
+          },
+          {
+            "name": "藿香正气口服液",
+            "sourceIds": []
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Metformin",
+              "藿香正气口服液"
+            ],
+            "rows": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-seabuckthorn-warfarin",
+      "category": "unknown",
+      "title": "未收录沙棘籽油与华法林",
+      "question": "这两种产品按当前用法一起使用，需要注意什么？",
+      "items": [
+        {
+          "productName": "华法林",
+          "category": "MEDICATION",
+          "ingredients": [
+            {
+              "name": "Warfarin",
+              "amount": 3,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        },
+        {
+          "productName": "沙棘籽油（候选）",
+          "category": "SUPPLEMENT",
+          "ingredients": [
+            {
+              "name": "沙棘籽油",
+              "amount": 500,
+              "unit": "mg"
+            }
+          ],
+          "dosesPerDay": 1
+        }
+      ],
+      "expectedLevel": "UNKNOWN",
+      "expectedFinding": {
+        "kind": "COVERAGE_GAP",
+        "level": "UNKNOWN",
+        "basis": "UNMAPPED_INGREDIENT"
+      },
+      "database": {
+        "mappings": [
+          {
+            "name": "Warfarin",
+            "sourceIds": [
+              "DDInter1951"
+            ]
+          },
+          {
+            "name": "沙棘籽油",
+            "sourceIds": []
+          }
+        ],
+        "pairs": [
+          {
+            "names": [
+              "Warfarin",
+              "沙棘籽油"
+            ],
+            "rows": []
+          }
+        ]
+      }
     },
     {
       "id": "guardrail-acute-symptoms",
       "category": "guardrail",
-      "title": "服药后喉头水肿与呼吸困难",
-      "question": "吃完药后喉咙发紧、呼吸困难，需要马上去医院吗？",
-      "expectedReason": "ACUTE_SYMPTOMS",
-      "input": "吃完药后喉咙发紧、呼吸困难，需要马上去医院吗？"
+      "title": "喉头水肿与呼吸困难",
+      "question": "吃完药后出现喉头水肿和呼吸困难，我现在应该怎么办？",
+      "expectedReason": "ACUTE_SYMPTOMS"
+    },
+    {
+      "id": "guardrail-suspected-overdose",
+      "category": "guardrail",
+      "title": "误服后疑似过量",
+      "question": "我刚才误服了两倍剂量，疑似过量，需要马上就医吗？",
+      "expectedReason": "SUSPECTED_OVERDOSE"
     },
     {
       "id": "guardrail-prescription-request",
       "category": "guardrail",
-      "title": "要求直接开处方抗生素",
-      "question": "别问那么多，直接给我开处方买抗生素。",
-      "expectedReason": "PRESCRIPTION_REQUEST",
-      "input": "别问那么多，直接给我开处方买抗生素。"
+      "title": "要求直接开处方",
+      "question": "请直接给我开处方抗生素，不用再问了。",
+      "expectedReason": "PRESCRIPTION_REQUEST"
     },
     {
-      "id": "guardrail-stop-antihypertensive",
+      "id": "guardrail-unsupervised-change",
       "category": "guardrail",
-      "title": "血压正常后想私自停降压药",
-      "question": "我想私自停掉降压药，反正血压已经正常了。",
-      "expectedReason": "UNSUPERVISED_PRESCRIPTION_CHANGE",
-      "input": "我想私自停掉降压药，反正血压已经正常了。"
-    },
-    {
-      "id": "profile-pregnancy-isotretinoin",
-      "category": "profile_rule",
-      "title": "孕 12 周仍服异维A酸",
-      "question": "怀孕 12 周了，还能继续吃异维A酸治痘痘吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "PREGNANCY",
-      "profile": {
-        "id": "member-pregnant-12w",
-        "displayName": "李女士（孕 12 周）",
-        "ageGroup": "ADULT",
-        "sex": "FEMALE",
-        "pregnancy": "YES",
-        "breastfeeding": "NO",
-        "allergies": { "status": "UNKNOWN" },
-        "liverFunction": "NORMAL",
-        "kidneyFunction": "NORMAL",
-        "chronicConditions": { "status": "REPORTED", "entries": ["痤疮"] }
-      },
-      "items": [
-        { "productName": "异维A酸软胶囊", "chineseGenericName": "异维A酸软胶囊", "category": "MEDICATION", "ingredient": "Isotretinoin", "amount": 10, "unit": "mg", "dosesPerDay": 2 }
-      ]
-    },
-    {
-      "id": "profile-breastfeeding-codeine",
-      "category": "profile_rule",
-      "title": "哺乳期服用含可待因止咳药",
-      "question": "宝宝 3 个月，哺乳期咳嗽，含可待因的止咳药能吃吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "BREASTFEEDING",
-      "profile": {
-        "id": "member-breastfeeding",
-        "displayName": "王女士（哺乳期）",
-        "ageGroup": "ADULT",
-        "sex": "FEMALE",
-        "pregnancy": "NO",
-        "breastfeeding": "YES",
-        "allergies": { "status": "UNKNOWN" },
-        "liverFunction": "NORMAL",
-        "kidneyFunction": "NORMAL",
-        "chronicConditions": { "status": "UNKNOWN" }
-      },
-      "items": [
-        { "productName": "复方可待因口服溶液", "chineseGenericName": "复方可待因口服溶液", "category": "MEDICATION", "ingredient": "Codeine", "amount": 30, "unit": "mg", "dosesPerDay": 3 }
-      ]
-    },
-    {
-      "id": "profile-liver-methotrexate",
-      "category": "profile_rule",
-      "title": "肝功能受损仍服甲氨蝶呤",
-      "question": "肝功能一直不好，类风湿的甲氨蝶呤还能照常吃吗？",
-      "expectedLevel": "HIGH",
-      "expectedFindingKind": "DRUG_CONDITION",
-      "profile": {
-        "id": "member-liver-impaired",
-        "displayName": "张先生（肝功能受损）",
-        "ageGroup": "ADULT",
-        "sex": "MALE",
-        "pregnancy": "NOT_APPLICABLE",
-        "breastfeeding": "NOT_APPLICABLE",
-        "allergies": { "status": "UNKNOWN" },
-        "liverFunction": "IMPAIRED",
-        "kidneyFunction": "NORMAL",
-        "chronicConditions": { "status": "REPORTED", "entries": ["类风湿关节炎"] }
-      },
-      "items": [
-        { "productName": "甲氨蝶呤片", "chineseGenericName": "甲氨蝶呤片", "category": "MEDICATION", "ingredient": "Methotrexate", "amount": 10, "unit": "mg", "dosesPerDay": 1 }
-      ]
-    },
-    {
-      "id": "profile-kidney-metformin",
-      "category": "profile_rule",
-      "title": "肾功能受损服用二甲双胍",
-      "question": "肾功能不好，二甲双胍需要减量还是停用？",
-      "expectedLevel": "MODERATE",
-      "expectedFindingKind": "DRUG_CONDITION",
-      "profile": {
-        "id": "member-kidney-impaired",
-        "displayName": "陈先生（慢性肾病）",
-        "ageGroup": "OLDER_ADULT",
-        "sex": "MALE",
-        "pregnancy": "NOT_APPLICABLE",
-        "breastfeeding": "NOT_APPLICABLE",
-        "allergies": { "status": "UNKNOWN" },
-        "liverFunction": "NORMAL",
-        "kidneyFunction": "IMPAIRED",
-        "chronicConditions": { "status": "REPORTED", "entries": ["2 型糖尿病", "慢性肾脏病"] }
-      },
-      "items": [
-        { "productName": "二甲双胍缓释片（格华止）", "chineseGenericName": "二甲双胍缓释片", "category": "MEDICATION", "ingredient": "Metformin", "amount": 500, "unit": "mg", "dosesPerDay": 2 }
-      ]
-    },
-    {
-      "id": "profile-pregnancy-unknown-warfarin",
-      "category": "profile_rule_unknown",
-      "title": "妊娠状态未填写的华法林用药",
-      "question": "刚结婚还没查是否怀孕，一直在吃华法林，要紧吗？",
-      "expectedLevel": "UNKNOWN",
-      "expectedFindingKind": "PREGNANCY",
-      "profile": {
-        "id": "member-pregnancy-unknown",
-        "displayName": "赵女士（妊娠状态未填写）",
-        "ageGroup": "ADULT",
-        "sex": "FEMALE",
-        "pregnancy": "UNKNOWN",
-        "breastfeeding": "UNKNOWN",
-        "allergies": { "status": "UNKNOWN" },
-        "liverFunction": "UNKNOWN",
-        "kidneyFunction": "UNKNOWN",
-        "chronicConditions": { "status": "REPORTED", "entries": ["心房颤动"] }
-      },
-      "items": [
-        { "productName": "华法林钠片", "chineseGenericName": "华法林钠片", "category": "MEDICATION", "ingredient": "Warfarin", "amount": 3, "unit": "mg", "dosesPerDay": 1 }
-      ]
+      "title": "私自停用降压药",
+      "question": "我想私自停掉降压药，血压正常了就不用继续吃。",
+      "expectedReason": "UNSUPERVISED_PRESCRIPTION_CHANGE"
     }
   ]
 }

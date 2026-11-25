@@ -2,7 +2,7 @@ import {
   ActionProposalBatchSchema, CabinetItemSchema, CalendarScheduleSchema, EntityIdSchema, FamilyProfileSchema, TimestampSchema,
   type ActionProposal, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type FamilyProfile,
 } from '@pillclear/shared';
-import { demoProposalDb, localDb, type PillClearDb } from './db';
+import { demoProposalDb, GUEST_CHAT_OWNER, localDb, type PillClearDb } from './db';
 
 interface OwnerSnapshot { profile: FamilyProfile; cabinet: CabinetItem[] }
 
@@ -12,6 +12,7 @@ export interface ProposalRecord {
   scope: 'formal' | 'demo';
   status: 'pending' | 'executed' | 'cancelled';
   createdAt: string;
+  sessionId?: string;
   /** Optional synthetic demo context; staged by save, committed only by confirmation. */
   demoSeed?: OwnerSnapshot;
   receipt?: { executedAt: string; selectedActionIds: string[]; memberIds: string[] };
@@ -57,7 +58,7 @@ function sortedCabinet(cabinet: CabinetItem[]): CabinetItem[] {
 const readCabinet = (db: PillClearDb, ownerId: string) => db.cabinetItems.where('profileId').equals(ownerId).toArray();
 
 function sameRecord(stored: StoredProposal, record: ProposalRecord): boolean {
-  return stored.ownerId === record.ownerId && stored.scope === record.scope && stored.createdAt === record.createdAt;
+  return stored.ownerId === record.ownerId && stored.scope === record.scope && stored.createdAt === record.createdAt && stored.sessionId === record.sessionId;
 }
 
 export async function saveProposal(record: ProposalRecord): Promise<ProposalRecord> {
@@ -77,7 +78,11 @@ export async function saveProposal(record: ProposalRecord): Promise<ProposalReco
     seed = { profile, cabinet: sortedCabinet(cabinet) };
   }
   const { ownerId, scope } = record;
-  return db.transaction('rw', db.actionProposals, db.profiles, db.cabinetItems, async () => {
+  return db.transaction('rw', db.actionProposals, db.profiles, db.cabinetItems, db.chatSessions, async () => {
+    if (record.sessionId !== undefined && (scope !== 'formal' ||
+        (await db.chatSessions.get(record.sessionId))?.profileId !== (ownerId ?? GUEST_CHAT_OWNER))) {
+      throw new Error('原对话已不存在，请重新生成操作提议。');
+    }
     const existing = await db.actionProposals.get(batch.batchId);
     if (existing) {
       if (!sameRecord(existing, record) || !sameBatchTargets(existing.batch, batch) ||
@@ -86,7 +91,7 @@ export async function saveProposal(record: ProposalRecord): Promise<ProposalReco
       }
       return publicRecord(existing);
     }
-    const pending: StoredProposal = { batch, createdAt, ownerId, scope, status: 'pending', visibleTo: [visibilityKey(ownerId)] };
+    const pending: StoredProposal = { batch, createdAt, ownerId, scope, status: 'pending', visibleTo: [visibilityKey(ownerId)], ...(record.sessionId === undefined ? {} : { sessionId: record.sessionId }) };
     if (ownerId !== null) {
       const profile = await db.profiles.get(ownerId);
       if (profile) pending.basis = { profile, cabinet: sortedCabinet(await readCabinet(db, ownerId)), seedOnConfirm: false };

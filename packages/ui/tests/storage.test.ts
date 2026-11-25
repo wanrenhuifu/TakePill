@@ -10,7 +10,7 @@ const db = vi.hoisted(() => ({
   cabinetItems: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
   transaction: vi.fn((_mode, ...tablesAndTask) => tablesAndTask.at(-1)()),
 }));
-vi.mock('../src/storage/db', () => ({ localDb: db }));
+vi.mock('../src/storage/db', async (importOriginal) => ({ ...await importOriginal<typeof import('../src/storage/db')>(), localDb: db }));
 
 const first: FamilyProfile = {
   id: 'a', displayName: '成员 A', ageGroup: 'ADULT', sex: 'UNKNOWN', pregnancy: 'UNKNOWN', breastfeeding: 'UNKNOWN',

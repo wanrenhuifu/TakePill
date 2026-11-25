@@ -26,7 +26,7 @@ export function QuickCheck({ canCheck, canUseImage, onStart, onImage, result, ca
       {findings.map(finding => <article className="finding-row" key={finding.id}><RiskBadge level={finding.assessment.level} /><div><strong>{finding.subject}</strong><p>{finding.assessment.reason}</p><small>{finding.assessment.evidenceIds.map(id => `[${id}]`).join(' ')}</small></div></article>)}
       {result.report.dailyDoses.filter(dose => dose.contributions.some(item => item.itemId === candidateId)).map(dose => <p className="muted" key={dose.ingredient}>{dose.ingredient} 日累计：{dose.status === 'UNKNOWN' ? dose.reason : `${dose.total.amount} ${dose.total.unit} / 参考上限 ${dose.limit.amount} ${dose.limit.unit}`}</p>)}
       {other > 0 && <p className="muted">另有 {other} 条原药箱发现计入整箱风险，并非候选药品单独引起。</p>}
-      <div className="pc-actions"><button type="button" className="button button-primary" onClick={onAdd}>加入当前药箱</button><button type="button" className="button button-secondary" onClick={() => onDiscuss(name ? `请帮我核对 ${name} 与当前药箱的组合风险。` : '请帮我核对这次买前检查的组合风险。')}>带入对话追问</button></div>
+      <div className="pc-actions"><button type="button" className="button button-primary" onClick={onAdd}>加入当前药箱</button><button type="button" className="button button-secondary" onClick={() => onDiscuss(name ? `请帮我核对 ${name} 与当前药箱的组合风险。` : '请帮我核对这次买前检查的组合风险。')}>带入新对话追问</button></div>
     </section>}
   </section>;
 }
