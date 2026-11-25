@@ -6,11 +6,13 @@ coverage/
 *.log
 packages/core/assets/*.db
 packages/core/assets/*.db.gz
+!/packages/core/assets/pillclear.db.gz
 !packages/core/assets/.gitkeep
 apps/web-edge/public/assets/
-# Not used by build-db; keep the repo small. Download separately if needed.
-fixtures/idisk/DSP.csv
-fixtures/idisk/dsp_dsi.csv
+# Local data sources and Cloudflare Pages simulator state.
+/fixtures/ddinter/*.csv
+/fixtures/idisk/*.csv
+.wrangler/
 .env
 .env.*
 !.env.example
