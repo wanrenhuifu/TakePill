@@ -1,4 +1,4 @@
-import { ActionProposalBatchSchema } from '@pillclear/shared';
+import { ActionProposalBatchSchema } from '@takepill/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { isManagementIntent, wantsRiskCheck } from '../src/browser';
 import { createByokAdapter } from '../src/index';

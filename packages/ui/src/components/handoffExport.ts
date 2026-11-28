@@ -100,7 +100,7 @@ export async function downloadHandoffPng({ title, sections, footer }: HandoffDoc
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'pillclear-handoff.png';
+  link.download = 'takepill-handoff.png';
   try {
     document.body.append(link);
     link.click();

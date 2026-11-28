@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActionProposalBatchSchema, type CabinetItem, type FamilyProfile } from '@pillclear/shared';
+import { ActionProposalBatchSchema, type CabinetItem, type FamilyProfile } from '@takepill/shared';
 import { cancelProposal, executeProposal, listProposals, saveProposal, type ProposalRecord } from '../src/storage/action-proposals';
 
 // Simulate serialized IndexedDB writes and rollback. fake-indexeddb is not installed.

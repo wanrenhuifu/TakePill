@@ -1,6 +1,6 @@
 {
-  "name": "PillClear 家庭用药安全台",
-  "short_name": "PillClear",
+  "name": "TakePill 家庭用药安全台",
+  "short_name": "TakePill",
   "lang": "zh-CN",
   "start_url": "/",
   "display": "standalone",

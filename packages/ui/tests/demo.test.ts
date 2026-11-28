@@ -1,14 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { analyzeCabinet, createConfirmationCard, inspectPreGuardrail, MedicationSafetyMachine, openDatabase, type DatabaseReader, type SqlJsLoader } from '@pillclear/core/browser';
+import { analyzeCabinet, createConfirmationCard, inspectPreGuardrail, MedicationSafetyMachine, openDatabase, type DatabaseReader, type SqlJsLoader } from '@takepill/core/browser';
 import { asConfirmed, demoScenarios } from '../src/demo/scenarios';
 
 const profileId = 'demo-member';
 const now = '2026-11-24T00:00:00Z';
 const requireFromTest = createRequire(import.meta.url);
 // Resolve sql.js from its owning workspace, not a private pnpm store path.
-const requireFromCore = createRequire(requireFromTest.resolve('@pillclear/core/browser'));
+const requireFromCore = createRequire(requireFromTest.resolve('@takepill/core/browser'));
 
 function scenarioFor(id: string) {
   const scenario = demoScenarios.find(scenario => scenario.id === id);
@@ -21,7 +21,7 @@ describe('Demo Mode scenarios', () => {
   beforeAll(async () => {
     const loadSqlJs = requireFromCore('sql.js') as SqlJsLoader;
     db = await openDatabase({
-      loadDrugDatabase: () => readFile(new URL('../../core/assets/pillclear.db', import.meta.url)),
+      loadDrugDatabase: () => readFile(new URL('../../core/assets/takepill.db', import.meta.url)),
       readConfig: async () => undefined,
       writeConfig: async () => undefined,
       deleteConfig: async () => undefined,

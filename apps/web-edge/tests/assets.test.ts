@@ -6,7 +6,7 @@ import { createServer, preview } from 'vite';
 
 const root = resolve(import.meta.dirname, '..');
 const types = {
-  '/assets/pillclear.db.gz': 'application/gzip',
+  '/assets/takepill.db.gz': 'application/gzip',
   '/assets/sql-wasm.wasm': 'application/wasm',
   '/assets/sql-wasm.js': 'text/javascript',
   '/manifest.webmanifest': 'application/manifest+json',
@@ -18,7 +18,7 @@ describe('web-edge static assets', () => {
       name?: string; start_url?: string; display?: string;
       icons?: { src: string; sizes: string; type: string; purpose?: string }[];
     };
-    expect(manifest.name).toContain('PillClear'); expect(manifest.start_url).toBe('/'); expect(manifest.display).toBe('standalone');
+    expect(manifest.name).toContain('TakePill'); expect(manifest.start_url).toBe('/'); expect(manifest.display).toBe('standalone');
     expect(manifest.icons).toEqual(expect.arrayContaining([
       expect.objectContaining({ src: '/icons/icon-192.png', sizes: '192x192' }),
       expect.objectContaining({ src: '/icons/icon-512.png', sizes: '512x512', purpose: 'maskable' }),
@@ -29,10 +29,10 @@ describe('web-edge static assets', () => {
     }
     const assets = await readdir(resolve(root, 'public/assets'));
     expect(assets.filter((entry) => entry.endsWith('.db'))).toEqual([]);
-    const info = await stat(resolve(root, 'public/assets/pillclear.db.gz'));
+    const info = await stat(resolve(root, 'public/assets/takepill.db.gz'));
     expect(info.size).toBeGreaterThan(16);
     expect(info.size).toBeLessThan(10 * 1024 * 1024);
-    const gz = await readFile(resolve(root, 'public/assets/pillclear.db.gz'));
+    const gz = await readFile(resolve(root, 'public/assets/takepill.db.gz'));
     expect([gz[0], gz[1]]).toEqual([0x1f, 0x8b]);
     const bytes = gunzipSync(gz);
     expect(bytes.subarray(0, 16).toString('latin1')).toBe('SQLite format 3\u0000');
@@ -54,11 +54,11 @@ describe('web-edge static assets', () => {
         // The .gz payload is application data, never an HTTP transfer encoding the browser should remove.
         if (path.endsWith('.gz')) expect(asset.headers.get('Content-Encoding')).toBeNull();
       }
-      const gz = await fetch(`${base}/assets/pillclear.db.gz`);
+      const gz = await fetch(`${base}/assets/takepill.db.gz`);
       expect(gz.headers.get('Content-Encoding')).toBeNull();
       expect(gunzipSync(new Uint8Array(await gz.arrayBuffer())).subarray(0, 16).toString('latin1')).toBe('SQLite format 3\u0000');
       const health = await fetch(`${base}/health`);
-      expect(await health.json()).toEqual({ ok: true, service: 'pillclear-web-edge' });
+      expect(await health.json()).toEqual({ ok: true, service: 'takepill-web-edge' });
       const invalid = await fetch(`${base}/api/knowledge/openfda/label`);
       expect(invalid.status).toBe(400);
       await invalid.body?.cancel();

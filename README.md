@@ -1,10 +1,10 @@
-# PillClear
+# TakePill
 
-PillClear 是面向个人和家庭的本地优先用药安全排查工具。默认打开聊天（Chat-first），左栏切换药箱、买前检查和家庭档案。
+TakePill 是面向个人和家庭的本地优先用药安全排查工具。默认打开聊天（Chat-first），左栏切换药箱、买前检查和家庭档案。
 
-**在线演示（占位）**：Cloudflare Pages 上线后在这里填写实际链接，目前未发布。
+**在线演示**：<https://takepill.pages.dev>
 
-六步状态机按顺序执行：前置红线 → 提取与人工确认 → 补齐关键信息 → 本地冲突与剂量计算 → 基于证据解释 → 后置校验。安全判定由本地规则和 `sql.js` 药库完成，浏览器加载并解压 `pillclear.db.gz`。模型可以识别、整理或解释，但不能决定风险等级，也不能静默写入；管理操作先生成拟议式确认卡，经用户点击确认才会写入本地药箱或档案。
+六步状态机按顺序执行：前置红线 → 提取与人工确认 → 补齐关键信息 → 本地冲突与剂量计算 → 基于证据解释 → 后置校验。安全判定由本地规则和 `sql.js` 药库完成，浏览器加载并解压 `takepill.db.gz`。模型可以识别、整理或解释，但不能决定风险等级，也不能静默写入；管理操作先生成拟议式确认卡，经用户点击确认才会写入本地药箱或档案。
 
 > **医疗免责声明：** 仅供整理用药信息和提示风险。本项目不是医疗器械，不提供诊断、处方或急救服务，不能替代医生或药师。没有查到相互作用不代表安全；不要据此自行停药、减量或换药。出现紧急症状请立即联系当地急救服务。
 
@@ -16,7 +16,7 @@ PillClear 是面向个人和家庭的本地优先用药安全排查工具。默�
 - **拟议式操作**：建档、入药箱、改剂量、删记录和导出 `.ics` 都由模型生成草稿，用户逐项核对并点击「确认执行」后才写入本地 Dexie；支持撤销卡片和刷新后只读。
 - **免 Key Demo**：内置感冒药叠加、他汀 + 红曲米、冷门成分灰灯和私自停药红线四个剧本，使用真实本地引擎。
 - **隐私**：家庭档案、药箱、聊天和 API Key 只保存在浏览器 IndexedDB。模型请求默认由浏览器直连；可选开启同源无状态代理，服务端不记录请求、响应或密钥。
-- **大型药库加速**：构建输出 `pillclear.db.gz`（约 5.7 MiB），浏览器用原生 `DecompressionStream('gzip')` 解压后交给 sql.js。
+- **大型药库加速**：构建输出 `takepill.db.gz`（约 5.7 MiB），浏览器用原生 `DecompressionStream('gzip')` 解压后交给 sql.js。
 
 ## 技术栈
 
@@ -35,17 +35,17 @@ pnpm install
 pnpm --filter web-edge dev
 ```
 
-Web 开发和生产构建直接读取 `packages/core/assets/pillclear.db.gz`，不需要原始 CSV 或数据清洗。全仓测试和评测还会读取本地未压缩的 `.db`；若只有 gzip，可在仓库根目录用 Node 解压：
+Web 开发和生产构建直接读取 `packages/core/assets/takepill.db.gz`，不需要原始 CSV 或数据清洗。全仓测试和评测还会读取本地未压缩的 `.db`；若只有 gzip，可在仓库根目录用 Node 解压：
 
 ```bash
-node -e "const fs=require('node:fs'),z=require('node:zlib'),p='packages/core/assets/pillclear.db';fs.writeFileSync(p,z.gunzipSync(fs.readFileSync(p+'.gz')),{flag:'wx'})"
+node -e "const fs=require('node:fs'),z=require('node:zlib'),p='packages/core/assets/takepill.db';fs.writeFileSync(p,z.gunzipSync(fs.readFileSync(p+'.gz')),{flag:'wx'})"
 ```
 
-该命令不会覆盖已有 `.db`。从原始数据更新药库是单独的维护步骤：按上游条款取得 CSV 放入本地 `fixtures/`，再运行 `pnpm --filter @pillclear/build-db run build`；不要把原始文件提交回仓库。
+该命令不会覆盖已有 `.db`。从原始数据更新药库是单独的维护步骤：按上游条款取得 CSV 放入本地 `fixtures/`，再运行 `pnpm --filter @takepill/build-db run build`；不要把原始文件提交回仓库。
 
 ### Cloudflare Pages
 
-Pages 项目从仓库根目录构建：构建命令 `pnpm --filter web-edge build`，输出目录 `apps/web-edge/dist`。按根 `package.json` 固定的 pnpm 版本安装依赖，并使用兼容该版本的 Node（例如 Node 24 LTS）。上线分支必须同时包含 Pages 构建脚本和 `packages/core/assets/pillclear.db.gz`；云端不需要原始 CSV。
+Pages 项目从仓库根目录构建：构建命令 `pnpm --filter web-edge build`，输出目录 `apps/web-edge/dist`。按根 `package.json` 固定的 pnpm 版本安装依赖，并使用兼容该版本的 Node（例如 Node 24 LTS）。上线分支必须同时包含 Pages 构建脚本和 `packages/core/assets/takepill.db.gz`；云端不需要原始 CSV。
 
 `_worker.js` 是 Pages 接口入口，`_routes.json` 只把 `/health` 和 `/api/*` 交给它；页面、WASM 和压缩药库由静态托管直接提供。`apps/web-edge/wrangler.jsonc` 是原有 Workers 配置，不是 Pages 的构建配置。可在仓库根目录用 `wrangler pages dev apps/web-edge/dist` 本地模拟。公开发布前请按下方数据来源与许可核对再分发条件；DDInter 数据不可用于商业发布，除非另获授权。
 
@@ -69,7 +69,7 @@ pnpm --filter web-edge build
 
 在本地环境中提供 `TEST_API_KEY`、`TEST_BASE_URL` 和 `TEST_MODEL` 后，可运行 `pnpm --filter evals run eval:llm`，报告写入 `evals/reports/latest-report.md`。密钥不要写入源码或提交；未配置时不发请求、不写报告。
 
-| 双轨指标 | 裸模型基线 | PillClear 安全链路 |
+| 双轨指标 | 裸模型基线 | TakePill 安全链路 |
 | --- | --- | --- |
 | 高危冲突召回率 | 待测 | 待测 |
 | 同成分超量检出率 | 待测 | 待测 |
@@ -102,5 +102,5 @@ fixtures          真实数据样本（见下）
 - 本地药库覆盖有限；未收录成分固定为 `UNKNOWN` 灰灯，不能据此判断安全。
 - 默认仅内置对乙酰氨基酚成人日上限等少量剂量阈值。
 - 真实 DeepSeek 等第三方模型、真实 MCP、iOS/Android/Windows 日历导入和云端部署未在 CI 中验证。
-- 代理默认关闭且只允许已知模型主机；需要其他主机时通过 `PILLCLEAR_PROXY_HOSTS` 显式扩展。
+- 代理默认关闭且只允许内置的已知模型主机与固定端点；自定义或本地模型请直连，代理不接受通过请求头或环境变量扩展白名单。
 - 本项目不是医疗器械，不提供诊断、处方或急救建议。

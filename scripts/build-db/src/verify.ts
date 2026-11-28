@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const output = process.argv[2] ?? resolve(root, 'packages/core/assets/pillclear.db');
+const output = process.argv[2] ?? resolve(root, 'packages/core/assets/takepill.db');
 const SQL = await initSqlJs({ locateFile: (file) => resolve(root, 'node_modules/.pnpm/sql.js@1.13.0/node_modules/sql.js/dist', file) });
 const bytes = await readFile(output);
 const db = new SQL.Database(bytes);

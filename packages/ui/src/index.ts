@@ -1,5 +1,6 @@
 export * from './adapters/browser';
 export * from './storage/db';
+export * from './storage/legacy-migration';
 export * from './storage/repository';
 export * from './state/useAppStore';
 export * from './demo/scenarios';

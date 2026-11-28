@@ -1,6 +1,6 @@
 import {
   AnalysisResultSchema, ConfirmedMedicationSchema, FsmStateSchema, ExplanationSchema, type Explanation, type ConfirmedMedication, type FsmState, type FsmWarning, type HumanConfirmationCard, type CabinetItem,
-} from '@pillclear/shared';
+} from '@takepill/shared';
 import { inspectPreGuardrail } from '../guardrails/pre';
 import type { DatabaseReader, FamilyProfile } from '../types';
 import { analyzeCabinet } from '../engine/conflict';

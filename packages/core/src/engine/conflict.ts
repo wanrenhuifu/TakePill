@@ -1,4 +1,4 @@
-import { ConflictReportSchema, EvidencePackSchema, RiskAssessmentSchema, RiskLevelSchema } from '@pillclear/shared';
+import { ConflictReportSchema, EvidencePackSchema, RiskAssessmentSchema, RiskLevelSchema } from '@takepill/shared';
 import type { CabinetItem, ConflictReport, DatabaseInteraction, DatabaseReader, EvidencePack, FamilyProfile } from '../types';
 import { calculateDailyDoses, type DailyDoseCalculation } from './dose';
 import { ingredientKey, normalizeName } from './normalize';

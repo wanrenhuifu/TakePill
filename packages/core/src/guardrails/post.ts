@@ -1,4 +1,4 @@
-import type { AnalysisResult } from '@pillclear/shared';
+import type { AnalysisResult } from '@takepill/shared';
 
 export interface PostGuardrailResult {
   readonly ok: boolean;

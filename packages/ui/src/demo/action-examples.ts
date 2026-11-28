@@ -1,4 +1,4 @@
-import { ActionProposalBatchSchema, type CabinetItem, type FamilyProfile } from '@pillclear/shared';
+import { ActionProposalBatchSchema, type CabinetItem, type FamilyProfile } from '@takepill/shared';
 
 export const demoProposalProfile: FamilyProfile = {
   id: 'demo-action-member', displayName: '操作演示成员', ageGroup: 'OLDER_ADULT', sex: 'UNKNOWN',

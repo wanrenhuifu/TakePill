@@ -8,7 +8,7 @@ import { nonBlank, readCsvRecords, requireColumns } from './csv';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const DDINTER_DIR = join(ROOT, 'fixtures/ddinter');
 const IDISK_DIR = join(ROOT, 'fixtures/idisk');
-export const DEFAULT_OUTPUT = join(ROOT, 'packages/core/assets/pillclear.db');
+export const DEFAULT_OUTPUT = join(ROOT, 'packages/core/assets/takepill.db');
 /** Web 端只分发压缩后的只读药库，未压缩 .db 仅供 Node 测试与评测使用。 */
 export const MAX_GZ_BYTES = 10 * 1024 * 1024;
 export const GZIP_LEVEL = zlibConstants.Z_BEST_COMPRESSION;
@@ -35,8 +35,8 @@ export function gzipDatabase(data: Uint8Array): Uint8Array {
 
 /** gzip 产物必须低于 10 MiB 体积预算，否则 Web 首次加载体验不可接受。 */
 export function assertGzBudget(gzBytes: number): void {
-  if (!Number.isInteger(gzBytes) || gzBytes <= 0) throw new Error(`pillclear.db.gz 体积非法：${gzBytes}`);
-  if (gzBytes >= MAX_GZ_BYTES) throw new Error(`pillclear.db.gz 体积 ${gzBytes} 字节，超出 ${MAX_GZ_BYTES} 字节预算`);
+  if (!Number.isInteger(gzBytes) || gzBytes <= 0) throw new Error(`takepill.db.gz 体积非法：${gzBytes}`);
+  if (gzBytes >= MAX_GZ_BYTES) throw new Error(`takepill.db.gz 体积 ${gzBytes} 字节，超出 ${MAX_GZ_BYTES} 字节预算`);
 }
 
 function normalize(value: string): string {

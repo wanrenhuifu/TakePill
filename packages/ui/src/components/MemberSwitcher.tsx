@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { FamilyProfileSchema, type FamilyProfile } from '@pillclear/shared';
+import { FamilyProfileSchema, type FamilyProfile } from '@takepill/shared';
 import { useAppStore } from '../state/useAppStore';
 import { Modal } from './Modal';
 
@@ -44,10 +44,10 @@ export function ProfilesWorkspace({ demo, onExitDemo, disabled = false }: {
   demo: boolean; onExitDemo: () => void; disabled?: boolean;
 }) {
   if (demo) return (
-    <section className="panel stack" aria-label="演示模式下的家庭成员">
+    <div className="profiles-toolbar" aria-label="演示模式下的家庭成员">
       <p>演示模式不会查看或修改正式家庭成员档案。退出演示后可新建、编辑或删除成员。</p>
-      <div><button type="button" className="button button-secondary" disabled={disabled} onClick={onExitDemo}>退出演示，管理家庭成员</button></div>
-    </section>
+      <div className="pc-actions"><button type="button" className="button button-secondary" disabled={disabled} onClick={onExitDemo}>退出演示，管理家庭成员</button></div>
+    </div>
   );
   return <LocalProfilesWorkspace disabled={disabled} />;
 }
@@ -84,44 +84,46 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
 
   return (
     <div className="stack">
-      <section className="panel stack" aria-label="家庭档案管理">
+      <header className="profiles-toolbar" aria-label="家庭档案管理">
         <p>家庭成员档案仅保存在本机。切换当前成员后，药箱与安全问答将使用该成员的记录。</p>
         <div className="pc-actions">
           <button type="button" className="button button-primary" disabled={blocked} onClick={openNew}>新建成员</button>
           {storageError && <button type="button" className="button button-secondary" disabled={blocked} onClick={() => void load()}>重试读取</button>}
         </div>
-        {storageError && <p role="alert" className="inline-error">{storageError}</p>}
-        {!profiles.length && !storageError && <p className="muted">{loading ? '正在读取本地家庭档案…' : '还没有家庭成员，先为自己或家人建一份档案。'}</p>}
-      </section>
-      {profiles.map((profile) => {
-        const current = profile.id === activeProfileId;
-        const fields = [
-          ['年龄段', AGE_LABELS[profile.ageGroup]], ['性别', SEX_LABELS[profile.sex]],
-          ['孕期', STATUS_LABELS[profile.pregnancy]], ['哺乳期', STATUS_LABELS[profile.breastfeeding]],
-          ['肝功能', ORGAN_LABELS[profile.liverFunction]], ['肾功能', ORGAN_LABELS[profile.kidneyFunction]],
-          ['过敏史', describeHistory(profile.allergies)], ['慢性基础病', describeHistory(profile.chronicConditions)],
-        ] as const;
-        return (
-          <article key={profile.id} className="panel stack">
-            <header className="pc-actions">
-              <h2 className="min-w-0 break-words">{profile.displayName}</h2>
-              {current && <span className="pill">当前成员</span>}
-            </header>
-            <dl className="form-grid">
-              {fields.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="muted">{label}</dt><dd>{value}</dd></div>)}
-            </dl>
-            <div className="pc-actions">
-              {!current && <button type="button" className="button button-secondary" disabled={blocked}
-                onClick={() => void selectProfile(profile.id)}>设为当前成员</button>}
-              <button type="button" className="button button-secondary" disabled={blocked}
-                onClick={() => setEditor({ mode: 'edit', profile, epoch: profileEpoch })}>编辑档案</button>
-              <button type="button" className="button button-ghost" disabled={blocked} onClick={() => {
-                setDeleteError(''); setDeletion({ profile, epoch: profileEpoch });
-              }}>删除成员</button>
-            </div>
-          </article>
-        );
-      })}
+      </header>
+      {storageError && <p role="alert" className="inline-error">{storageError}</p>}
+      {!profiles.length && !storageError && <p className="muted">{loading ? '正在读取本地家庭档案…' : '还没有家庭成员，先为自己或家人建一份档案。'}</p>}
+      {profiles.length > 0 && <ul className="profile-list">
+        {profiles.map((profile) => {
+          const current = profile.id === activeProfileId;
+          const fields = [
+            ['年龄段', AGE_LABELS[profile.ageGroup]], ['性别', SEX_LABELS[profile.sex]],
+            ['孕期', STATUS_LABELS[profile.pregnancy]], ['哺乳期', STATUS_LABELS[profile.breastfeeding]],
+            ['肝功能', ORGAN_LABELS[profile.liverFunction]], ['肾功能', ORGAN_LABELS[profile.kidneyFunction]],
+            ['过敏史', describeHistory(profile.allergies)], ['慢性基础病', describeHistory(profile.chronicConditions)],
+          ] as const;
+          return (
+            <li key={profile.id} className="profile-row">
+              <div className="profile-row-head">
+                <h2>{profile.displayName}</h2>
+                {current && <span className="pill">当前成员</span>}
+              </div>
+              <dl>
+                {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+              </dl>
+              <div className="profile-row-actions">
+                {!current && <button type="button" className="button button-secondary" disabled={blocked}
+                  onClick={() => void selectProfile(profile.id)}>设为当前成员</button>}
+                <button type="button" className="button button-secondary" disabled={blocked}
+                  onClick={() => setEditor({ mode: 'edit', profile, epoch: profileEpoch })}>编辑档案</button>
+                <button type="button" className="button button-ghost button-danger" disabled={blocked} onClick={() => {
+                  setDeleteError(''); setDeletion({ profile, epoch: profileEpoch });
+                }}>删除成员</button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>}
       {editor && editor.epoch === profileEpoch && (
         <ProfileEditor key={editor.profile.id} editor={editor} disabled={blocked} close={() => setEditor(null)} save={async (profile) => {
           if (blocked || useAppStore.getState().profileEpoch !== editor.epoch) throw new Error('当前成员已切换。');

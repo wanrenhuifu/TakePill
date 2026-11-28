@@ -1,4 +1,4 @@
-import type { RiskLevel } from '@pillclear/shared';
+import type { RiskLevel } from '@takepill/shared';
 import { riskLabel } from '../state/useAppStore';
 
 const styles: Record<RiskLevel, string> = { HIGH: 'risk-high', MODERATE: 'risk-moderate', LOW_SAFE: 'risk-safe', UNKNOWN: 'risk-unknown' };

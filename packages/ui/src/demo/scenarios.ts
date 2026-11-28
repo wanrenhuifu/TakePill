@@ -1,4 +1,4 @@
-import type { CabinetItem, ConfirmedMedication } from '@pillclear/shared';
+import type { CabinetItem, ConfirmedMedication } from '@takepill/shared';
 
 const confirmedAt = '2026-11-24T00:00:00Z';
 function medication(id: string, productName: string, inn: string, amount: number, dosesPerDay = 2, category: CabinetItem['category'] = 'MEDICATION'): CabinetItem {

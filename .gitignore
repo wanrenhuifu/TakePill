@@ -6,7 +6,7 @@ coverage/
 *.log
 packages/core/assets/*.db
 packages/core/assets/*.db.gz
-!/packages/core/assets/pillclear.db.gz
+!/packages/core/assets/takepill.db.gz
 !packages/core/assets/.gitkeep
 apps/web-edge/public/assets/
 # Local data sources and Cloudflare Pages simulator state.

@@ -18,7 +18,7 @@ describe('public OpenFDA label route', () => {
     for (const [handler, path] of [[worker, '/health'], [vercelHealth, '/api/health']] as const) {
       const response = await handler.fetch(new Request(`http://localhost${path}`));
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ok: true, service: 'pillclear-web-edge' });
+      expect(await response.json()).toEqual({ ok: true, service: 'takepill-web-edge' });
     }
   });
 
@@ -87,7 +87,7 @@ describe('public OpenFDA label route', () => {
   });
 });
 
-describe('stateless model proxy', () => {
+describe('stateless multi-provider model proxy', () => {
   const target = 'https://api.deepseek.com/v1/chat/completions';
   const requestBody = { model: 'deepseek-chat', messages: [{ role: 'user', content: 'hello' }] };
 
@@ -96,36 +96,55 @@ describe('stateless model proxy', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-pillclear-target': options.target ?? target,
+        'x-takepill-target': options.target ?? target,
         ...options.headers,
       },
       body: options.body ?? JSON.stringify(requestBody),
     });
   }
 
-  it('forwards an allowlisted request once and passes the upstream body through', async () => {
-    const result = { id: 'chatcmpl-test', choices: [{ index: 0, message: { role: 'assistant', content: '{}' }, finish_reason: 'stop' }] };
+  it.each([
+    ['OpenAI chat', 'https://api.openai.com/v1/chat/completions', { Authorization: 'Bearer sk-openai' }],
+    ['OpenAI responses', 'https://api.openai.com/v1/responses', { Authorization: 'Bearer sk-openai' }],
+    ['Anthropic messages', 'https://api.anthropic.com/v1/messages', { 'x-api-key': 'sk-ant', 'anthropic-version': '2023-06-01' }],
+    ['Google generateContent', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', { 'x-goog-api-key': 'AIza-key' }],
+    ['Google streamGenerateContent', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse', { 'x-goog-api-key': 'AIza-key' }],
+    ['DeepSeek', 'https://api.deepseek.com/v1/chat/completions', { Authorization: 'Bearer sk-ds' }],
+    ['Qwen DashScope', 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', { Authorization: 'Bearer sk-qwen' }],
+    ['Zhipu GLM', 'https://open.bigmodel.cn/api/paas/v4/chat/completions', { Authorization: 'Bearer sk-zhipu' }],
+    ['Moonshot Kimi', 'https://api.moonshot.cn/v1/chat/completions', { Authorization: 'Bearer sk-moonshot' }],
+    ['SiliconFlow', 'https://api.siliconflow.cn/v1/chat/completions', { Authorization: 'Bearer sk-sf' }],
+  ] as const)('allows %s and forwards only allowlisted auth headers', async (_name, officialTarget, authHeaders) => {
+    const result = { ok: true };
     const upstream = vi.fn<typeof fetch>(async () => Response.json(result, { headers: { 'Set-Cookie': 'leak=1' } }));
     vi.stubGlobal('fetch', upstream);
-    const response = await proxyRequest({ headers: {
-      Authorization: 'Bearer test-key', Accept: 'application/json', Cookie: 'leak=1', 'X-Client-Test': 'example',
-    } });
+
+    const response = await proxyRequest({
+      target: officialTarget,
+      headers: {
+        ...authHeaders,
+        Accept: 'application/json',
+        Cookie: 'leak=1',
+        'X-Client-Test': 'example',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+    });
 
     expect(upstream).toHaveBeenCalledOnce();
     const [url, init] = upstream.mock.calls[0]!;
-    expect(String(url)).toBe(target);
-    expect(init).toMatchObject({
-      method: 'POST', credentials: 'omit', redirect: 'error', signal: expect.any(AbortSignal),
-    });
+    expect(String(url)).toBe(officialTarget);
+    expect(init).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', signal: expect.any(AbortSignal) });
+
     const forwarded = new Headers(init?.headers);
-    expect([...forwarded.keys()].filter((name) => name === 'authorization')).toHaveLength(1);
-    expect(forwarded.get('authorization')).toBe('Bearer test-key');
+    for (const [k, v] of Object.entries(authHeaders)) {
+      expect(forwarded.get(k)).toBe(v);
+    }
     expect(forwarded.get('content-type')).toBe('application/json');
     expect(forwarded.get('accept')).toBe('application/json');
     expect(forwarded.has('cookie')).toBe(false);
     expect(forwarded.has('x-client-test')).toBe(false);
-    expect(forwarded.has('x-pillclear-target')).toBe(false);
-    expect(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))).toEqual(requestBody);
+    expect(forwarded.has('x-takepill-target')).toBe(false);
+    expect(forwarded.has('anthropic-dangerous-direct-browser-access')).toBe(false);
 
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -134,39 +153,115 @@ describe('stateless model proxy', () => {
     expect(await response.json()).toEqual(result);
   });
 
-  it('rejects a non-allowlisted host with 403 before contacting upstream', async () => {
+  it('rejects non-allowlisted hosts, subdomains, IPs, localhost, plain HTTP, and URL query keys with 403', async () => {
     const upstream = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', upstream);
-    expect((await proxyRequest({ target: 'https://evil.example/v1/chat/completions' })).status).toBe(403);
+
+    const blockedTargets = [
+      'https://evil.example/v1/chat/completions',
+      'https://api.openai.com.evil.com/v1/chat/completions',
+      'https://sub.api.openai.com/v1/chat/completions',
+      'https://openrouter.ai/api/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+      'https://127.0.0.1/v1/chat/completions',
+      'https://8.8.8.8/v1/chat/completions',
+      'https://192.168.1.10/v1/chat/completions',
+      'https://[::1]/v1/chat/completions',
+      'https://localhost/v1/chat/completions',
+      'http://localhost:11434/v1/chat/completions',
+      'http://api.deepseek.com/v1/chat/completions',
+      'http://api.openai.com/v1/chat/completions',
+      'https://user:pass@api.deepseek.com/v1/chat/completions',
+      'https://api.openai.com:8443/v1/chat/completions',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaLeak',
+      'https://api.openai.com/v1/chat/completions?api_key=sk-leak',
+    ];
+
+    for (const blockedTarget of blockedTargets) {
+      const response = await proxyRequest({ target: blockedTarget });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'PROXY_BLOCKED' });
+    }
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('rejects credentials, plain HTTP, and non-chat paths before contacting upstream', async () => {
+  it('rejects invalid paths and malformed targets with 400 before contacting upstream', async () => {
     const upstream = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', upstream);
-    for (const [invalidTarget, status] of [
-      ['http://api.deepseek.com/v1/chat/completions', 403],
-      ['https://user:pass@api.deepseek.com/v1/chat/completions', 403],
-      ['https://api.deepseek.com/v1/models', 400],
-      ['https://api.deepseek.com/v1/chat/completions/', 400],
-      ['not-a-url', 400],
-    ] as const) {
-      expect((await proxyRequest({ target: invalidTarget })).status).toBe(status);
+    for (const invalidTarget of [
+      'https://api.deepseek.com/v1/models',
+      'https://api.deepseek.com/v1/chat/completions/',
+      'https://api.openai.com/v1/../dashboard',
+      'not-a-url',
+      'https://api.openai.com/v1/chat/completions#frag',
+    ]) {
+      expect((await proxyRequest({ target: invalidTarget })).status).toBe(400);
     }
     const missing = await app.request('/api/proxy', { method: 'POST', body: JSON.stringify(requestBody) });
     expect(missing.status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('allows POST alone', async () => {
+  it('handles OPTIONS preflight and rejects GET/HEAD with 405', async () => {
     const upstream = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', upstream);
-    for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+
+    const preflight = await app.request('http://localhost/api/proxy', {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost', 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('allow')).toBe('POST, OPTIONS');
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('http://localhost');
+    expect(preflight.headers.get('access-control-allow-methods')).toBe('POST, OPTIONS');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('x-goog-api-key');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('x-api-key');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('anthropic-version');
+
+    const crossSitePreflight = await app.request('https://takepill.pages.dev/api/proxy', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(crossSitePreflight.status).toBe(204);
+    expect(crossSitePreflight.headers.has('access-control-allow-origin')).toBe(false);
+
+    for (const method of ['GET', 'HEAD']) {
       const response = await app.request('/api/proxy', { method });
       expect(response.status).toBe(405);
-      expect(response.headers.get('allow')).toBe('POST');
+      expect(response.headers.get('allow')).toBe('POST, OPTIONS');
     }
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('streams SSE responses incrementally without full buffering', async () => {
+    const encoder = new TextEncoder();
+    let emitSecond!: () => void;
+    const secondReady = new Promise<void>((resolve) => { emitSecond = resolve; });
+    const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      async start(controller) {
+        controller.enqueue(encoder.encode('data: {"chunk":1}\n\n'));
+        await secondReady;
+        controller.enqueue(encoder.encode('data: {"chunk":2}\n\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Set-Cookie': 'leak=1' },
+    })));
+
+    const response = await proxyRequest();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.has('set-cookie')).toBe(false);
+
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toBe('data: {"chunk":1}\n\n');
+    emitSecond();
+    const second = await reader.read();
+    expect(new TextDecoder().decode(second.value)).toBe('data: {"chunk":2}\n\n');
+    expect((await reader.read()).done).toBe(true);
   });
 
   it('rejects an oversized request body with 413 before contacting upstream', async () => {
@@ -174,25 +269,6 @@ describe('stateless model proxy', () => {
     vi.stubGlobal('fetch', upstream);
     expect((await proxyRequest({ body: 'a'.repeat(2_000_001) })).status).toBe(413);
     expect(upstream).not.toHaveBeenCalled();
-  });
-
-  it('allows an HTTP loopback target only with the explicit local opt-in and allowlist', async () => {
-    const localTarget = 'http://localhost:1234/v1/chat/completions';
-    const upstream = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
-    vi.stubGlobal('fetch', upstream);
-    vi.stubEnv('PILLCLEAR_PROXY_HOSTS', 'localhost');
-    expect((await proxyRequest({ target: localTarget })).status).toBe(403);
-    vi.stubEnv('PILLCLEAR_PROXY_ALLOW_LOCAL', '1');
-    expect((await proxyRequest({ target: localTarget })).status).toBe(200);
-    expect(upstream).toHaveBeenCalledOnce();
-  });
-
-  it('accepts additional HTTPS hosts from PILLCLEAR_PROXY_HOSTS', async () => {
-    const upstream = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
-    vi.stubGlobal('fetch', upstream);
-    vi.stubEnv('PILLCLEAR_PROXY_HOSTS', 'models.example.test, second.example.test');
-    expect((await proxyRequest({ target: 'https://models.example.test/v1/chat/completions' })).status).toBe(200);
-    expect(upstream).toHaveBeenCalledOnce();
   });
 
   it('caps upstream response bodies without buffering beyond the limit', async () => {

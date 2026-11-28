@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CabinetItem, FamilyProfile } from '@pillclear/shared';
+import type { CabinetItem, FamilyProfile } from '@takepill/shared';
 import type { ChatMessageRecord } from '../src/storage/db';
 import { useAppStore } from '../src/state/useAppStore';
 import { repository } from '../src/storage/repository';

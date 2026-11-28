@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FamilyProfile, FsmState } from '@pillclear/shared';
+import type { AnalysisResult, FamilyProfile, FsmState } from '@takepill/shared';
 import { GUEST_CHAT_OWNER, type ChatMessageRecord } from '../src/storage/db';
 import { repository } from '../src/storage/repository';
 
@@ -49,7 +49,7 @@ const storage = vi.hoisted(() => {
   class DexieStub {
     tables = new Map<string, Table>();
     upgrades = new Map<number, (tx: { table: (name: string) => Table }) => Promise<void>>();
-    constructor(name: string) { if (name === 'pillclear-local') state.db = this; }
+    constructor(name: string) { if (name === 'takepill-local') state.db = this; }
     version(number: number) {
       return { stores: (schemas: Record<string, string>) => {
         for (const [name, schema] of Object.entries(schemas)) {
@@ -140,6 +140,26 @@ describe('local chat storage', () => {
     await repository.sessions.remove(first.id, a.sessionId);
     await expect(repository.sessions.append(a)).rejects.toThrow();
     expect(await repository.sessions.list(first.id)).toEqual([]);
+  });
+
+  it('persists optional orchestration blocks without copying proposal batches', async () => {
+    await repository.profiles.save(first);
+    const a = message(first.id, 'a-session');
+    const analysis: AnalysisResult = {
+      report: { profileId: first.id, calculatedAt: late, overallRisk: 'UNKNOWN', findings: [], dailyDoses: [] },
+      evidence: { items: [] },
+    };
+    await repository.sessions.append({ ...a, role: 'assistant', content: '已生成提案。', orchestration: [
+      { type: 'trace', phase: 'POST_VALIDATION', status: 'COMPLETE', label: '已完成' },
+      { type: 'assistant_text', text: '已生成提案。' },
+      { type: 'deterministic_result', status: 'CITED_EXPLANATION', analysis },
+      { type: 'proposal_refs', batchIds: ['batch-1'] },
+    ] }, { create: true });
+    const [stored] = await repository.sessions.messages(first.id, 'a-session');
+    expect(stored?.orchestration).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'proposal_refs', batchIds: ['batch-1'] }),
+    ]));
+    expect(stored).not.toHaveProperty('batch');
   });
 
   it('persists read-only snapshots from the owning member, but not pending state or foreign reports', async () => {

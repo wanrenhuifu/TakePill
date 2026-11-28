@@ -68,7 +68,7 @@ describe('browser drug database decoding', () => {
     const adapter = new BrowserStorageAdapter();
     await expect(adapter.loadDrugDatabase()).resolves.toEqual(sqliteSample);
     await expect(adapter.loadDrugDatabase()).resolves.toEqual(sqliteSample);
-    expect(fetch).toHaveBeenCalledWith('/assets/pillclear.db.gz');
+    expect(fetch).toHaveBeenCalledWith('/assets/takepill.db.gz');
   });
 
   it('reports the server Content-Encoding when decoding fails', async () => {

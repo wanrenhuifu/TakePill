@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import initSqlJs from 'sql.js';
-import { normalizeName, type DatabaseDrug, type DatabaseInteraction, type DatabaseReader } from '@pillclear/core';
+import { normalizeName, type DatabaseDrug, type DatabaseInteraction, type DatabaseReader } from '@takepill/core';
 
 const require = createRequire(import.meta.url);
 const sqlJsDist = dirname(require.resolve('sql.js'));

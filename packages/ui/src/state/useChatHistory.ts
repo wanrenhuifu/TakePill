@@ -4,7 +4,7 @@ import { GUEST_CHAT_OWNER, type ChatMessageRecord, type ChatSessionRecord } from
 import { repository } from '../storage/repository';
 
 type SessionKey = { owner: string; id: string };
-type ChatEntry = Pick<ChatMessageRecord, 'role' | 'content' | 'state'>;
+type ChatEntry = Pick<ChatMessageRecord, 'role' | 'content' | 'state' | 'orchestration'>;
 
 export function useChatHistory(profileId: string | null, enabled: boolean) {
   const owner = profileId ?? GUEST_CHAT_OWNER;

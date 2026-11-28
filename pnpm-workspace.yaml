@@ -5,3 +5,5 @@ packages:
   - 'evals'
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - lucide-react@1.81.0

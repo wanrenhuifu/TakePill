@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CabinetItemSchema, FAERS_LIMITATION } from '@pillclear/shared';
+import { CabinetItemSchema, FAERS_LIMITATION } from '@takepill/shared';
 import { CabinetAudit } from '../src/components/CabinetAudit';
+import { QuickCheck } from '../src/components/QuickCheck';
+import { SafetyChat } from '../src/components/SafetyChat';
+import { Settings } from '../src/components/Settings';
+import type { ChatMessageRecord } from '../src/storage/db';
 import { HandoffCard } from '../src/components/HandoffCard';
 import { downloadHandoffPng, printHandoff } from '../src/components/handoffExport';
 import { SpacingSchedule } from '../src/components/SpacingSchedule';
@@ -104,6 +108,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('SafetyChat orchestration rendering', () => {
+  it('renders trace, assistant text, deterministic results, and proposal references without batch payloads', () => {
+    const message: ChatMessageRecord = {
+      profileId: 'member-1', role: 'assistant', content: '本地结果已生成。', createdAt: '2026-11-24T00:00:00Z',
+      orchestration: [
+        { type: 'trace', phase: 'DETERMINISTIC_ANALYSIS', status: 'COMPLETE', label: '已完成本地冲突检索' },
+        { type: 'assistant_text', text: '本地结果已生成。' },
+        { type: 'deterministic_result', status: 'CITED_EXPLANATION', analysis },
+        { type: 'proposal_refs', batchIds: ['batch-1'] },
+      ],
+    };
+    const html = renderToStaticMarkup(<SafetyChat input="" setInput={vi.fn()} onSend={vi.fn()} onImage={vi.fn()} state={null}
+      messages={[message]} demo={false} busy={false} canUseImage={false} onClarify={vi.fn()} proposals={[]} heading="安全问答" summary="" hasSession />);
+    expect(html).toContain('已完成本地冲突检索');
+    expect(html).toContain('本地结果已生成。');
+    expect(html).toContain('红灯组合');
+    expect(html).toContain('操作提案已归档');
+    expect(html).not.toContain('batch-1');
+  });
+
+  it('keeps legacy content records renderable', () => {
+    const html = renderToStaticMarkup(<SafetyChat input="" setInput={vi.fn()} onSend={vi.fn()} onImage={vi.fn()} state={null}
+      messages={[{ profileId: 'member-1', role: 'user', content: '旧消息', createdAt: '2026-11-24T00:00:00Z' }]} demo={false} busy={false}
+      canUseImage={false} onClarify={vi.fn()} proposals={[]} heading="安全问答" summary="" hasSession />);
+    expect(html).toContain('旧消息');
+  });
+});
+
 describe('handoff export', () => {
   it('prints an isolated text document and removes it after printing', () => {
     const node = (tag: string) => ({ tag, textContent: '', append: vi.fn() });
@@ -144,10 +176,43 @@ describe('handoff export', () => {
     expect(createElement.mock.calls.map(([tag]) => tag)).toEqual(['canvas', 'a']);
     expect(canvas.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
     expect(createUrl).toHaveBeenCalledWith(blob);
-    expect(link).toMatchObject({ href: 'blob:local', download: 'pillclear-handoff.png' });
+    expect(link).toMatchObject({ href: 'blob:local', download: 'takepill-handoff.png' });
     expect(link.click).toHaveBeenCalledOnce();
     expect(link.remove).toHaveBeenCalledOnce();
     await vi.runAllTimersAsync();
     expect(releaseUrl).toHaveBeenCalledWith('blob:local');
+  });
+});
+
+describe('Settings & vision capability rendering', () => {
+  it('renders provider presets, connectivity test button, and Settings form controls', () => {
+    const html = renderToStaticMarkup(<Settings />);
+    expect(html).toContain('厂商预设');
+    expect(html).toContain('OpenAI (官方)');
+    expect(html).toContain('Anthropic (Claude)');
+    expect(html).toContain('Google (Gemini)');
+    expect(html).toContain('Ollama (本机)');
+    expect(html).toContain('测试连通性');
+    expect(html).toContain('当前配置的模型地址都不在代理白名单内');
+  });
+
+  it('displays explicit vision capability guidance in SafetyChat and QuickCheck when vision is unavailable', () => {
+    const hint = '当前主模型不支持视觉且未配置视觉模型，请切换支持多模态的官方厂商或单独指定视觉模型。';
+    const chatHtml = renderToStaticMarkup(
+      <SafetyChat input="" setInput={vi.fn()} onSend={vi.fn()} onImage={vi.fn()} state={null}
+        messages={[]} demo={false} busy={false} canUseImage={false} visionHint={hint} onOpenSettings={vi.fn()}
+        onClarify={vi.fn()} proposals={[]} heading="安全问答" summary="" hasSession={false} />,
+    );
+    expect(chatHtml).toContain(hint);
+    expect(chatHtml).toContain('去设置视觉模型');
+    expect(chatHtml).not.toContain('添加图片');
+
+    const quickHtml = renderToStaticMarkup(
+      <QuickCheck canCheck canUseImage={false} visionHint={hint} onOpenSettings={vi.fn()}
+        onStart={vi.fn()} onImage={vi.fn()} result={null} onInvalidate={vi.fn()} onAdd={vi.fn()} onDiscuss={vi.fn()} />,
+    );
+    expect(quickHtml).toContain(hint);
+    expect(quickHtml).toContain('前往模型设置');
+    expect(quickHtml).not.toContain('选择图片');
   });
 });

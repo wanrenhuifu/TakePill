@@ -1,4 +1,4 @@
-import { FsmStateSchema } from '@pillclear/shared';
+import { FsmStateSchema } from '@takepill/shared';
 
 export type GuardrailReason = 'ACUTE_SYMPTOMS' | 'SUSPECTED_OVERDOSE' | 'PRESCRIPTION_REQUEST' | 'UNSUPERVISED_PRESCRIPTION_CHANGE';
 

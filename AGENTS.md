@@ -54,7 +54,7 @@
 ## 3. Monorepo 目录与依赖边界
 
 ```text
-med-guard-agent/
+takepill/
 ├── AGENTS.md
 ├── package.json
 ├── pnpm-workspace.yaml

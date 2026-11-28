@@ -1,4 +1,4 @@
-import type { CalendarSchedule } from '@pillclear/shared';
+import type { CalendarSchedule } from '@takepill/shared';
 import { describe, expect, it } from 'vitest';
 import { generateIcsSchedule } from '../src/browser';
 import { generateIcsSchedule as rootExport } from '../src/index';
@@ -55,7 +55,7 @@ describe('iCalendar schedule export', () => {
     const first = uids(generateIcsSchedule([schedule, schedule], batchId, now));
     expect(first).toHaveLength(4);
     expect(new Set(first).size).toBe(4);
-    expect(first?.every(uid => /^UID:[0-9a-f]{16}-\d+-\d+@pillclear$/.test(uid))).toBe(true);
+    expect(first?.every(uid => /^UID:[0-9a-f]{16}-\d+-\d+@takepill$/.test(uid))).toBe(true);
     const changed = { ...schedule, medication: '另一个名称', doseNote: '另一个记录', notes: '私密备注', startDate: '2027-01-01', times: ['09:00', '21:00'] };
     expect(uids(generateIcsSchedule([changed, changed], batchId, new Date('2027-02-01T00:00:00Z')))).toEqual(first);
     expect(uids(generateIcsSchedule([schedule, schedule], 'local-batch-2', now))).not.toEqual(first);

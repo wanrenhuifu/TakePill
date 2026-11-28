@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { FamilyProfileSchema, type CabinetItem, type ConflictReport, type EvidencePack, type FamilyProfile, type RiskLevel } from '@pillclear/shared';
+import { FamilyProfileSchema, type CabinetItem, type ConflictReport, type EvidencePack, type FamilyProfile, type RiskLevel } from '@takepill/shared';
 import type { ChatMessageRecord } from '../storage/db';
 import { repository } from '../storage/repository';
 

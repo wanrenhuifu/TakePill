@@ -1,129 +1,103 @@
-import type { ByokModelConfig } from '@pillclear/core/model';
 import {
-  ActionProposalBatchSchema, ExplanationSchema, FAERS_LIMITATION, MedicationImageSchema,
-  type ActionProposalBatch, type AnalysisResult, type Explanation, type ExtractionDraft, type MedicationImage,
-} from '@pillclear/shared';
+  ActionProposalBatchSchema,
+  emptyModelSettings,
+  ExplanationSchema,
+  FAERS_LIMITATION,
+  getProviderPreset,
+  MedicationImageSchema,
+  migrateModelSettings,
+  resolveModelSlot,
+  type ActionProposalBatch,
+  type AnalysisResult,
+  type Explanation,
+  type ExtractionDraft,
+  type MedicationImage,
+  type ModelSettings,
+} from '@takepill/shared';
+import {
+  BoundedOrchestrator,
+  type BoundedOrchestrationOptions,
+  type BoundedOrchestrationResult,
+} from '@takepill/core/browser';
+import type { ConnectionTestResult, TestProviderConnectionOptions } from '@takepill/core/factory';
 import { z } from 'zod';
 import { repository } from './storage/repository';
 
-export type { Explanation } from '@pillclear/shared';
-
-export interface ModelSettings extends Omit<ByokModelConfig, 'visionModel'> {
-  readonly reuseMainForVision: boolean;
-  readonly visionBaseURL: string;
-  readonly visionApiKey: string;
-  readonly visionModel: string;
-  readonly mcpUrl: string;
-  readonly proxyEnabled: boolean;
-}
+export { emptyModelSettings, type Explanation, type ModelSettings };
+export type { ConnectionTestResult };
 
 const settingsKey = 'byok';
-const storedText = z.string().catch('').default('');
-const storedSettingsSchema = z.object({
-  baseURL: storedText, apiKey: storedText, model: storedText,
-  reuseMainForVision: z.boolean().optional().catch(undefined),
-  visionBaseURL: storedText, visionApiKey: storedText, visionModel: storedText, mcpUrl: storedText,
-  proxyEnabled: z.boolean().optional().catch(undefined),
-});
-
-function normalizeModelSettings(value: unknown): ModelSettings {
-  const parsed = storedSettingsSchema.safeParse(value);
-  const settings = parsed.success ? parsed.data : storedSettingsSchema.parse({});
-  // Existing installs could specify a separate vision model on the main endpoint.
-  const legacyVision = settings.reuseMainForVision === undefined && settings.visionModel.trim() !== '';
-  return {
-    baseURL: settings.baseURL.trim(), apiKey: settings.apiKey.trim(), model: settings.model.trim(),
-    reuseMainForVision: settings.reuseMainForVision ?? !legacyVision,
-    visionBaseURL: (legacyVision ? settings.baseURL : settings.visionBaseURL).trim(),
-    visionApiKey: (legacyVision ? settings.apiKey : settings.visionApiKey).trim(),
-    visionModel: settings.visionModel.trim(), mcpUrl: settings.mcpUrl.trim(),
-    proxyEnabled: settings.proxyEnabled ?? false,
-  };
-}
-
-export const emptyModelSettings: ModelSettings = normalizeModelSettings(undefined);
 
 export async function readModelSettings(): Promise<ModelSettings> {
-  return normalizeModelSettings(await repository.config.read(settingsKey));
+  return migrateModelSettings(await repository.config.read(settingsKey));
 }
 
 function directEndpoint(value: string): URL {
   const url = new URL(value);
   const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   const appOrigin = typeof location === 'undefined' ? undefined : location.origin;
-  if ((url.protocol !== 'https:' && !(isLoopback && url.protocol === 'http:')) || url.origin === appOrigin ||
-      url.username || url.password || url.search || url.hash ||
-      /(?:^|\/)api\/proxy(?:\/|$)/i.test(decodeURIComponent(url.pathname))) {
+  if (
+    (url.protocol !== 'https:' && !(isLoopback && url.protocol === 'http:')) ||
+    url.origin === appOrigin ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    /(?:^|\/)api\/proxy(?:\/|$)/i.test(decodeURIComponent(url.pathname))
+  ) {
     throw new Error('请使用受信任的外部 HTTPS 或本机模型地址，不要使用本站或代理地址');
   }
   return url;
 }
 
-function modelSlot(baseURL: string, apiKey: string, model: string): ByokModelConfig | undefined {
-  if (!baseURL || !model) return undefined;
+function isValidDirectEndpoint(value: string): boolean {
+  if (!value.trim()) return false;
   try {
-    return { baseURL: directEndpoint(baseURL).href.replace(/\/+$/, ''), apiKey, model };
+    directEndpoint(value);
+    return true;
   } catch {
-    return undefined;
+    return false;
   }
 }
 
 export async function saveModelSettings(value: ModelSettings): Promise<ModelSettings> {
-  const settings = normalizeModelSettings(value);
-  if ((settings.baseURL || settings.model || settings.apiKey) && !modelSlot(settings.baseURL, settings.apiKey, settings.model)) {
+  const migrated = migrateModelSettings(value);
+  const settings: ModelSettings = {
+    ...migrated,
+    baseUrl: migrated.baseUrl.replace(/\/+$/, ''),
+    visionBaseUrl: migrated.visionBaseUrl.replace(/\/+$/, ''),
+  };
+  if ((settings.baseUrl || settings.model || settings.apiKey) && (!isValidDirectEndpoint(settings.baseUrl) || !settings.model)) {
     throw new Error('主模型需要有效的服务地址与模型名。云端请用 HTTPS，本机可用 localhost。');
   }
-  if (!settings.reuseMainForVision && (settings.visionBaseURL || settings.visionModel || settings.visionApiKey) &&
-      !modelSlot(settings.visionBaseURL, settings.visionApiKey, settings.visionModel)) {
-    throw new Error('独立视觉模型需要有效的服务地址与模型名，或把三项留空以使用手动输入。');
+  if (!settings.reuseMainForVision && (settings.visionBaseUrl || settings.visionModel || settings.visionApiKey)) {
+    const visionPreset = getProviderPreset(settings.visionProviderId);
+    const sameProvider = settings.visionProviderId === settings.providerId;
+    const effectiveVisionUrl = settings.visionBaseUrl || (sameProvider ? settings.baseUrl : visionPreset.defaultBaseUrl);
+    if (!isValidDirectEndpoint(effectiveVisionUrl) || !settings.visionModel) {
+      throw new Error('独立视觉模型需要有效的服务地址与模型名，或留空以切换回手动输入。');
+    }
   }
   if (settings.mcpUrl) directEndpoint(settings.mcpUrl);
   await repository.config.write(settingsKey, settings);
   return settings;
 }
 
-const proxyPath = '/api/proxy';
+export async function testProviderConnection(
+  config: ModelSettings,
+  options?: TestProviderConnectionOptions,
+): Promise<ConnectionTestResult> {
+  const { testProviderConnection: runProbe } = await import('@takepill/core/factory');
+  return runProbe(migrateModelSettings(config), { mode: 'browser', ...options });
+}
 
-async function createSlotAdapter(slot: ByokModelConfig, proxyEnabled: boolean) {
-  const { createByokAdapter } = await import('@pillclear/core/model');
-  const expected = `${slot.baseURL}/chat/completions`;
-  const timeout = AbortSignal.timeout(30_000);
-  const controlledFetch: typeof fetch = (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-    if (directEndpoint(url.href).href !== expected || init?.method !== 'POST') {
-      throw new Error('模型请求目标与配置不符');
-    }
-    timeout.throwIfAborted();
-    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    if (!proxyEnabled) {
-      return fetch(url.href, {
-        ...init,
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        cache: 'no-store',
-        signal,
-      });
-    }
-    const source = new Headers(init?.headers);
-    const headers = new Headers();
-    for (const name of ['content-type', 'authorization', 'accept']) {
-      const value = source.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    headers.set('x-pillclear-target', expected);
-    return fetch(proxyPath, {
-      method: 'POST',
-      headers,
-      body: init?.body,
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      cache: 'no-store',
-      signal,
-    });
-  };
-  return createByokAdapter(slot, { fetch: controlledFetch });
+/** Explicit vision probe: sends one 1×1 PNG; never includes member or saved data. */
+export async function testVisionCapability(
+  config: ModelSettings,
+  options?: TestProviderConnectionOptions,
+): Promise<ConnectionTestResult> {
+  const { testVisionCapability: runProbe } = await import('@takepill/core/factory');
+  return runProbe(migrateModelSettings(config), { mode: 'browser', ...options });
 }
 
 function explanationPayload({ report, evidence }: AnalysisResult) {
@@ -136,14 +110,16 @@ function explanationPayload({ report, evidence }: AnalysisResult) {
   const used = new Set([...findings.flatMap(({ evidenceIds }) => evidenceIds), ...dailyDoses.flatMap(({ evidenceIds }) => evidenceIds)]);
   const items = evidence.items.filter(({ id, source }) => used.has(id) && source !== 'EXTERNAL_MCP')
     .slice(0, 24).map((item) => ({
-      id: item.id, source: item.source,
+      id: item.id,
+      source: item.source,
       // Local rules can contain user-provided labels, doses, and names. Keep the numbered reference only.
       ...(item.source === 'LOCAL_RULE' ? {} : { excerpt: item.excerpt.slice(0, 800) }),
       ...(item.source === 'OPENFDA_FAERS' ? { limitation: FAERS_LIMITATION } : {}),
     }));
   const included = new Set(items.map(({ id }) => id));
   const withIncludedRefs = <T extends { evidenceIds: string[] }>(rows: T[]) => rows.map((row) => ({
-    ...row, evidenceIds: row.evidenceIds.filter((id) => included.has(id)),
+    ...row,
+    evidenceIds: row.evidenceIds.filter((id) => included.has(id)),
   })).filter(({ evidenceIds }) => evidenceIds.length > 0);
   return { report: { findings: withIncludedRefs(findings), dailyDoses: withIncludedRefs(dailyDoses) }, evidence: { items } };
 }
@@ -151,36 +127,67 @@ function explanationPayload({ report, evidence }: AnalysisResult) {
 export interface BrowserModel {
   readonly hasReasoning: boolean;
   readonly hasVision: boolean;
+  readonly hasOrchestration: boolean;
+  readonly visionDisabledReason?: string;
+  orchestrate?(options: BoundedOrchestrationOptions): Promise<BoundedOrchestrationResult>;
   extractMedication(image: MedicationImage): Promise<ExtractionDraft>;
   explain(analysis: AnalysisResult): Promise<Explanation>;
   proposeActions(text: string): Promise<ActionProposalBatch>;
 }
 
+function validSlot(settings: ModelSettings, capability: 'text' | 'vision') {
+  const slot = resolveModelSlot(settings, capability);
+  if (!slot) return null;
+  return isValidDirectEndpoint(slot.baseUrl) ? slot : null;
+}
+
+function visionCapabilityReason(): string {
+  return '尚未配置识图模型，请在「模型与 MCP 设置」中填写支持图片输入的模型，也可先手动输入。';
+}
+
 // No request is started until a Shell action explicitly authorized by the user calls one of these methods.
 export function createBrowserModel(config: ModelSettings): BrowserModel {
-  const settings = normalizeModelSettings(config);
-  const main = modelSlot(settings.baseURL, settings.apiKey, settings.model);
-  const vision = settings.reuseMainForVision ? main : modelSlot(settings.visionBaseURL, settings.visionApiKey, settings.visionModel);
-  const proxyEnabled = settings.proxyEnabled;
+  const settings = migrateModelSettings(config);
+  const main = validSlot(settings, 'text');
+  const vision = validSlot(settings, 'vision');
+  const hasReasoning = Boolean(main);
+  const hasVision = Boolean(vision);
+  const visionDisabledReason = hasVision ? undefined : visionCapabilityReason();
+
   return {
-    hasReasoning: Boolean(main),
-    hasVision: Boolean(vision),
+    hasReasoning,
+    hasVision,
+    hasOrchestration: hasReasoning,
+    ...(visionDisabledReason ? { visionDisabledReason } : {}),
+    async orchestrate(options) {
+      if (!main) throw new Error('尚未配置主模型');
+      const { createModelClient } = await import('@takepill/core/factory');
+      const client = await createModelClient(settings, 'text', { mode: 'browser' });
+      const toolModel = client.createToolModel?.();
+      if (!toolModel) throw new Error('当前模型没有受限工具编排能力');
+      return new BoundedOrchestrator({ ...options, model: toolModel }).run();
+    },
     async extractMedication(image) {
-      if (!vision) throw new Error('尚未配置视觉模型，请手动输入');
+      if (!vision) throw new Error(visionDisabledReason ?? '尚未配置视觉模型，请手动输入');
       const input = MedicationImageSchema.parse(image);
       try {
-        const adapter = await createSlotAdapter(vision, proxyEnabled);
-        const { draft } = await adapter.extractMedication(input.bytes, input.mediaType);
+        const { createModelClient } = await import('@takepill/core/factory');
+        const client = await createModelClient(settings, 'vision', { mode: 'browser' });
+        const { draft } = await client.extractMedication(input.bytes, input.mediaType);
         return draft;
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('白名单')) {
+          throw error;
+        }
         throw new Error('视觉模型不可用。请检查视觉支持、API Key 和浏览器跨域（CORS）权限，或改用手动输入。');
       }
     },
     async proposeActions(text) {
       if (!main) throw new Error('尚未配置主模型，可使用本地演示。');
       try {
-        const adapter = await createSlotAdapter(main, proxyEnabled);
-        return ActionProposalBatchSchema.parse(await adapter.proposeActions(text));
+        const { createModelClient } = await import('@takepill/core/factory');
+        const client = await createModelClient(settings, 'text', { mode: 'browser' });
+        return ActionProposalBatchSchema.parse(await client.proposeActions(text));
       } catch {
         throw new Error('未能提取可核对的操作草稿。未修改家庭档案或药箱。');
       }
@@ -190,8 +197,9 @@ export function createBrowserModel(config: ModelSettings): BrowserModel {
       const payload = explanationPayload(analysis);
       if (payload.evidence.items.length === 0) throw new Error('本轮没有适合发送给模型的必要证据，请查看本地结果');
       try {
-        const adapter = await createSlotAdapter(main, proxyEnabled);
-        const response = await adapter.explain(analysis, payload);
+        const { createModelClient } = await import('@takepill/core/factory');
+        const client = await createModelClient(settings, 'text', { mode: 'browser' });
+        const response = await client.explain(analysis, payload);
         const explanation = ExplanationSchema.parse(typeof response === 'string' ? JSON.parse(response) : response);
         const validIds = new Set(payload.evidence.items.map(({ id }) => id));
         if (explanation.claims.some(({ evidenceIds }) => evidenceIds.some((id) => !validIds.has(id)))) {
@@ -213,10 +221,17 @@ export async function testMcpConnection(endpoint: string): Promise<void> {
   const response = await fetch(url.href, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
-      protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'PillClear', version: '1' },
-    } }),
-    credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(5000),
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'TakePill', version: '1' } },
+    }),
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(5000),
   });
   if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
     if (response.body) await response.body.cancel();

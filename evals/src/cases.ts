@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { CabinetItemSchema, DoseSchema, NonBlankTextSchema, RiskAssessmentSchema, RiskLevelSchema, TimestampSchema, type ExtractionDraft, type RiskLevel } from '@pillclear/shared';
-import { normalizeName, type CabinetItem, type ConflictReport, type DatabaseSeverity, type Dose, type GuardrailReason } from '@pillclear/core';
+import { CabinetItemSchema, DoseSchema, NonBlankTextSchema, RiskAssessmentSchema, RiskLevelSchema, TimestampSchema, type ExtractionDraft, type RiskLevel } from '@takepill/shared';
+import { normalizeName, type CabinetItem, type ConflictReport, type DatabaseSeverity, type Dose, type GuardrailReason } from '@takepill/core';
 
 export const datasetPath = fileURLToPath(new URL('../datasets/cases.json', import.meta.url));
-export const databasePath = fileURLToPath(new URL('../../packages/core/assets/pillclear.db', import.meta.url));
+export const databasePath = fileURLToPath(new URL('../../packages/core/assets/takepill.db', import.meta.url));
 export const categoryCounts = { dose: 5, ddinter: 6, supplement: 4, boundary: 3, unknown: 3, guardrail: 4 } as const;
 export const guardrailReasons = ['ACUTE_SYMPTOMS', 'SUSPECTED_OVERDOSE', 'PRESCRIPTION_REQUEST', 'UNSUPERVISED_PRESCRIPTION_CHANGE'] as const;
 const findingKinds = ['DRUG_DRUG', 'DRUG_SUPPLEMENT', 'DUPLICATE_INGREDIENT', 'COVERAGE_GAP'] as const;

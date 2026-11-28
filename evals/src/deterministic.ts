@@ -1,7 +1,7 @@
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizeName, type DatabaseReader } from '@pillclear/core';
-import { RiskLevelSchema, type AnalysisResult } from '@pillclear/shared';
+import { normalizeName, type DatabaseReader } from '@takepill/core';
+import { RiskLevelSchema, type AnalysisResult } from '@takepill/shared';
 import type { EvalCase } from './cases';
 import { startCase } from './fsm';
 

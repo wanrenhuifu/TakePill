@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ExtractionDraftSchema, DoseUnitSchema, type Dose, type ExtractionDraft } from '@pillclear/shared';
+import { ExtractionDraftSchema, DoseUnitSchema, type Dose, type ExtractionDraft } from '@takepill/shared';
 
 export interface MedicationEditorProps {
   draft: ExtractionDraft;
@@ -111,10 +111,10 @@ function Field({ title, id, error, render }: {
 }) {
   const errorId = `${id}-error`;
   return (
-    <div className="medication-editor-field grid min-w-0 gap-1">
+    <div className="medication-editor-field">
       <label htmlFor={id}>{title}</label>
       {render({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? errorId : undefined })}
-      {error && <span id={errorId} className="medication-editor-error text-[var(--red)]">{error}</span>}
+      {error && <span id={errorId} className="medication-editor-error">{error}</span>}
     </div>
   );
 }
@@ -224,8 +224,8 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
   };
 
   return (
-    <form ref={form} className="medication-editor stack" onSubmit={(event) => { void submit(event); }} noValidate>
-      <fieldset disabled={pending} className="medication-editor-fields stack m-0 min-w-0 border-0 p-0">
+    <form ref={form} className="medication-editor" onSubmit={(event) => { void submit(event); }} noValidate>
+      <fieldset disabled={pending} className="medication-editor-fields">
         <legend className="sr-only">用药信息</legend>
         <div className="form-grid">
           <Field title="商品名" id={fieldId('productName')} error={errors.productName} render={(props) => (
@@ -258,12 +258,11 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
             <input {...props} inputMode="decimal" value={maxFrequency} onChange={(event) => { setMaxFrequency(event.target.value); clearErrors('maxFrequency'); }} />
           )} />}
         </div>
-        <fieldset className="medication-editor-ingredients stack m-0 min-w-0 border-0 p-0">
-          <legend className="font-semibold">活性成分</legend>
-          <p className="muted">按包装或说明书逐项填写。单次剂量不清楚时，数值和单位都留空。</p>
+        <fieldset className="medication-editor-ingredients">
+          <legend>活性成分</legend>
           {ingredients.map((row, index) => (
-            <fieldset className="medication-editor-ingredient min-w-0 rounded-lg border border-[var(--line)] p-3" key={row.id}>
-              <legend className="px-1 font-semibold">成分 {index + 1}</legend>
+            <fieldset className="medication-editor-ingredient" key={row.id}>
+              <legend>成分 {index + 1}</legend>
               <div className="form-grid">
                 {([
                   ['labelName', '标签上的成分名'], ['inn', '英文通用名（INN）'], ['rxcui', '成分编号（RxCUI）'], ['amount', '单次剂量'],
@@ -280,7 +279,7 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
                   </select>
                 )} />
               </div>
-              <div className="medication-editor-ingredient-actions mt-3">
+              <div className="medication-editor-ingredient-actions">
                 <button type="button" className="button button-secondary" aria-label={`移除成分 ${index + 1}`}
                   onClick={() => removeIngredient(row.id, index)}>移除</button>
               </div>
@@ -294,7 +293,7 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
           <textarea {...props} value={excerpts} rows={3} onChange={(event) => { setExcerpts(event.target.value); clearErrors(); }} />
         )} />
       </fieldset>
-      {submitError && <p className="medication-editor-error text-[var(--red)]" role="alert">{submitError}</p>}
+      {submitError && <p className="medication-editor-error" role="alert">{submitError}</p>}
       <div className="medication-editor-actions" aria-live="polite">
         <button type="submit" className="button button-primary" disabled={pending}>{pending ? '正在确认…' : label}</button>
       </div>

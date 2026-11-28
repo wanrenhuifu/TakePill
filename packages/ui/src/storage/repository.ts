@@ -1,5 +1,5 @@
-import { CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, FsmStateSchema, NonBlankTextSchema, TimestampSchema, type CabinetItem, type FamilyProfile } from '@pillclear/shared';
-import { GUEST_CHAT_OWNER, localDb, type ChatMessageRecord, type ConfigRecord } from './db';
+import { CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, FsmStateSchema, NonBlankTextSchema, TimestampSchema, type CabinetItem, type FamilyProfile } from '@takepill/shared';
+import { ChatOrchestrationSchema, GUEST_CHAT_OWNER, localDb, type ChatMessageRecord, type ConfigRecord } from './db';
 
 async function requireProfile(profileId: string): Promise<void> {
   if (!(await localDb.profiles.get(profileId))) throw new Error('找不到该成员档案。');
@@ -9,12 +9,15 @@ const sessionMessages = (profileId: string, sessionId: string) =>
   localDb.chatMessages.where('[profileId+sessionId]').equals([profileId, sessionId]);
 
 function validateSnapshot<T extends ChatMessageRecord>(message: T): T {
-  if (message.state === undefined) return message;
-  const state = FsmStateSchema.parse(message.state);
-  if (state.profileId !== message.profileId || (state.status !== 'BLOCKED' && state.status !== 'COMPLETE' && state.phase !== 'CITED_EXPLANATION')) {
+  const state = message.state === undefined ? undefined : FsmStateSchema.parse(message.state);
+  const orchestration = message.orchestration === undefined ? undefined : ChatOrchestrationSchema.parse(message.orchestration);
+  if (state && (state.profileId !== message.profileId || (state.status !== 'BLOCKED' && state.status !== 'COMPLETE' && state.phase !== 'CITED_EXPLANATION'))) {
     throw new Error('只能归档当前成员的检查结果。');
   }
-  return { ...message, state };
+  if (orchestration?.some(block => block.type === 'deterministic_result' && block.analysis.report.profileId !== message.profileId)) {
+    throw new Error('只能归档当前成员的检查结果。');
+  }
+  return { ...message, ...(state ? { state } : {}), ...(orchestration ? { orchestration } : {}) };
 }
 
 async function appendSessionMessage(message: ChatMessageRecord & { sessionId: string }, options?: { create?: boolean }) {

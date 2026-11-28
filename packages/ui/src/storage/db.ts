@@ -1,8 +1,40 @@
 import Dexie, { type Table } from 'dexie';
-import type { CabinetItem, FamilyProfile, FsmState } from '@pillclear/shared';
+import { AnalysisResultSchema, EntityIdSchema, FsmPhaseSchema, NonBlankTextSchema, type CabinetItem, type FamilyProfile, type FsmState } from '@takepill/shared';
+import { z } from 'zod';
 import type { StoredProposal } from './action-proposals';
 
-export const GUEST_CHAT_OWNER = '__pillclear_guest__';
+export const GUEST_CHAT_OWNER = '__takepill_guest__';
+
+const ChatTraceStatusSchema = z.enum(['COMPLETE', 'RUNNING', 'BLOCKED', 'WAITING']);
+const ChatTraceBlockSchema = z.strictObject({
+  type: z.literal('trace'),
+  phase: FsmPhaseSchema,
+  status: ChatTraceStatusSchema,
+  label: NonBlankTextSchema,
+});
+const ChatAssistantTextBlockSchema = z.strictObject({
+  type: z.literal('assistant_text'),
+  text: NonBlankTextSchema,
+});
+const ChatDeterministicResultBlockSchema = z.strictObject({
+  type: z.literal('deterministic_result'),
+  status: z.enum(['CITED_EXPLANATION', 'COMPLETE']),
+  analysis: AnalysisResultSchema,
+});
+const ChatProposalRefsBlockSchema = z.strictObject({
+  type: z.literal('proposal_refs'),
+  batchIds: z.array(EntityIdSchema).min(1),
+});
+
+export const ChatOrchestrationBlockSchema = z.discriminatedUnion('type', [
+  ChatTraceBlockSchema,
+  ChatAssistantTextBlockSchema,
+  ChatDeterministicResultBlockSchema,
+  ChatProposalRefsBlockSchema,
+]);
+export type ChatOrchestrationBlock = z.infer<typeof ChatOrchestrationBlockSchema>;
+export const ChatOrchestrationSchema = z.array(ChatOrchestrationBlockSchema).min(1).max(32);
+export type ChatOrchestration = z.infer<typeof ChatOrchestrationSchema>;
 
 export interface ChatSessionRecord {
   id: string;
@@ -20,17 +52,19 @@ export interface ChatMessageRecord {
   createdAt: string;
   sessionId?: string;
   state?: FsmState;
+  /** Optional UI-only rendering blocks; legacy content/state records remain valid. */
+  orchestration?: ChatOrchestration;
 }
 export interface ConfigRecord { key: string; value: unknown; updatedAt: string; }
 
-export class PillClearDb extends Dexie {
+export class TakePillDb extends Dexie {
   profiles!: Table<FamilyProfile, string>;
   cabinetItems!: Table<CabinetItem, string>;
   chatMessages!: Table<ChatMessageRecord, number>;
   chatSessions!: Table<ChatSessionRecord, string>;
   appConfig!: Table<ConfigRecord, string>;
   actionProposals!: Table<StoredProposal, string>;
-  public constructor(name = 'pillclear-local') {
+  public constructor(name = 'takepill-local') {
     super(name);
     this.version(1).stores({
       profiles: 'id, displayName',
@@ -64,5 +98,5 @@ export class PillClearDb extends Dexie {
   }
 }
 
-export const localDb = new PillClearDb();
-export const demoProposalDb = new PillClearDb('pillclear-demo-proposals');
+export const localDb = new TakePillDb();
+export const demoProposalDb = new TakePillDb('takepill-demo-proposals');

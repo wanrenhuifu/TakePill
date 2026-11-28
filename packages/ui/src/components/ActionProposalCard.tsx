@@ -2,7 +2,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ActionProposalBatchSchema, CalendarScheduleSchema, DoseUnitSchema,
   type ActionProposal, type ActionProposalBatch, type CabinetItem, type Dose, type FamilyProfile,
-} from '@pillclear/shared';
+} from '@takepill/shared';
 import { validateMedicationFields } from './MedicationEditor';
 
 export interface ActionProposalCardProps {
@@ -14,6 +14,8 @@ export interface ActionProposalCardProps {
   ownerLabel?: string;
   detail?: string;
   targetItems?: readonly CabinetItem[];
+  /** Optional follow-up control (e.g. open the cabinet) rendered inside the card footer. */
+  footerAction?: ReactNode;
 }
 
 type TargetAction = Extract<ActionProposal, { type: 'update_cabinet_item' | 'remove_cabinet_item' }>;
@@ -62,7 +64,7 @@ function describeTarget({ target, member }: TargetAction, items?: readonly Cabin
 }
 
 function Lines({ value }: { value: readonly (string | undefined | false)[] }) {
-  return <p className="muted">{value.filter(Boolean).join('；') || '未填写'}</p>;
+  return <p className="proposal-summary">{value.filter(Boolean).join('；') || '未填写'}</p>;
 }
 
 function Summary({ action, targetLabel }: { action: ActionProposal; targetLabel?: string }) {
@@ -100,7 +102,7 @@ function Summary({ action, targetLabel }: { action: ActionProposal; targetLabel?
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="min-w-0">{label}{children}</label>;
+  return <label className="proposal-field">{label}{children}</label>;
 }
 
 function Choice({ label, name, value, options, empty }: {
@@ -122,14 +124,14 @@ function ActionFields({ action, name, targetLabel }: { action: ActionProposal; n
     <Field key={field} label={label}><textarea name={name(field)} defaultValue={value ?? ''} rows={2} /></Field>
   );
   const clear = (label: string, field: string, checked: boolean) => (
-    <label className="flex items-center gap-2"><input className="size-4 min-h-0" type="checkbox" name={name(field)} defaultChecked={checked} />{label}</label>
+    <label className="checkbox-row"><input type="checkbox" name={name(field)} defaultChecked={checked} /><span>{label}</span></label>
   );
   switch (action.type) {
     case 'upsert_profile': return <div className="form-grid">
       {input('成员名称', 'displayName', action.profile.displayName)}
       {profileFields.map(key => <Choice key={key} label={profileChoices[key][0]} name={name(key)} value={action.profile[key]}
         options={profileChoices[key][1]} empty={action.mode === 'update' ? '不修改' : '未填写'} />)}
-      {historyFields.map(([key, label]) => <div className="grid min-w-0 gap-2" key={key}>
+      {historyFields.map(([key, label]) => <div className="proposal-history-field" key={key}>
         <Choice label={`${label}状态`} name={name(`${key}Status`)} value={action.profile[key]?.status}
           options={historyStatuses} empty={action.mode === 'update' ? '不修改（填写具体条目可更新）' : '未填写'} />
         {area(`${label}条目（每行一条）`, key, action.profile[key]?.status === 'REPORTED' ? action.profile[key].entries.join('\n') : '')}
@@ -148,8 +150,8 @@ function ActionFields({ action, name, targetLabel }: { action: ActionProposal; n
           {input('每日次数 / 按需每日上限', 'frequencyCount', medication.frequency.kind === 'DAILY' ? medication.frequency.dosesPerDay
             : medication.frequency.kind === 'AS_NEEDED' ? medication.frequency.maxDosesPerDay : null, 'decimal')}
         </div>
-        {rows.map((row, index) => <fieldset className="form-grid min-w-0 rounded-lg border border-[var(--line)] p-3" key={index}>
-          <legend className="px-1 font-semibold">活性成分 {index + 1}</legend>
+        {rows.map((row, index) => <fieldset className="proposal-ingredient form-grid" key={index}>
+          <legend>活性成分 {index + 1}</legend>
           {input('成分名', `labelName${index}`, row?.labelName)}
           {input('英文通用名（INN）', `inn${index}`, row?.inn)}
           {input('成分编号（RxCUI）', `rxcui${index}`, row?.rxcui, 'numeric')}
@@ -256,7 +258,7 @@ export function ActionProposalCard(props: ActionProposalCardProps) {
   return <ProposalCard key={props.batch.batchId} {...props} />;
 }
 
-function ProposalCard({ batch, status, onConfirm, onCancel, onDownload, ownerLabel, detail, targetItems }: ActionProposalCardProps) {
+function ProposalCard({ batch, status, onConfirm, onCancel, onDownload, ownerLabel, detail, targetItems, footerAction }: ActionProposalCardProps) {
   const heading = useId();
   const lock = useRef(false);
   const [selection, setSelection] = useState<Record<string, boolean>>(() => Object.fromEntries(batch.actions.map(action => [action.actionId, action.selected])));
@@ -319,21 +321,21 @@ function ProposalCard({ batch, status, onConfirm, onCancel, onDownload, ownerLab
     }
   }
 
-  return <section className="panel stack min-w-0" aria-labelledby={heading}>
-    <div className="panel-heading"><h3 id={heading}>操作提案</h3><span role="status">{status === 'executed' ? '已执行' : status === 'cancelled' ? '已取消' : busy === 'confirm' ? '正在执行…' : busy === 'cancel' ? '正在取消…' : '待确认'}</span></div>
+  return <section className="panel proposal-card" aria-labelledby={heading}>
+    <div className="panel-heading"><h3 id={heading}>操作提案</h3><span className="proposal-status" role="status">{status === 'executed' ? '已执行' : status === 'cancelled' ? '已取消' : busy === 'confirm' ? '正在执行…' : busy === 'cancel' ? '正在取消…' : '待确认'}</span></div>
     <p>{batch.summary}</p>
     {detail && <p className="muted">{detail}</p>}
-    {batch.warnings.length > 0 && <ul className="warning-card list-disc pl-6" aria-label="核对提醒">{batch.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
+    {batch.warnings.length > 0 && <div className="proposal-warnings" aria-label="核对提醒"><ul>{batch.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
     {pending ? <form className="stack" noValidate onSubmit={event => event.preventDefault()} aria-busy={Boolean(busy)}>
-      <ol className="stack">
+      <ol className="proposal-actions">
         {batch.actions.map((action, index) => {
           const target = isTargetAction(action) ? describeTarget(action, targetItems) : undefined;
           const selected = selection[action.actionId] ?? false;
           const label = `${titleFor(action)}${action.type === 'upsert_profile' && action.mode === 'create' ? '' : ` · ${memberLabel(action)}`}`;
-          return <li className="grid min-w-0 gap-3 rounded-lg border border-[var(--line)] p-3" key={action.actionId}>
-            <label className="flex items-center gap-2 font-semibold"><input className="size-4 min-h-0" type="checkbox" checked={selected} disabled={Boolean(busy)}
-              onChange={event => { const checked = event.currentTarget.checked; setSelection(previous => ({ ...previous, [action.actionId]: checked })); }} />{label}</label>
-            <fieldset className="m-0 min-w-0 border-0 p-0" hidden={!selected} disabled={!selected || Boolean(busy)}>
+          return <li className="proposal-action" key={action.actionId}>
+            <label className="checkbox-row"><input type="checkbox" checked={selected} disabled={Boolean(busy)}
+              onChange={event => { const checked = event.currentTarget.checked; setSelection(previous => ({ ...previous, [action.actionId]: checked })); }} /><span>{label}</span></label>
+            <fieldset className="proposal-action-fields" hidden={!selected} disabled={!selected || Boolean(busy)}>
               <ActionFields action={action} name={field => `${index}-${field}`} targetLabel={target?.text} />
               {target?.issue && <p className="inline-error">{target.issue}</p>}
             </fieldset>
@@ -343,18 +345,22 @@ function ProposalCard({ batch, status, onConfirm, onCancel, onDownload, ownerLab
       </ol>
       {error && <p className="inline-error" role="alert">{error}</p>}
       {selectedCount === 0 && <p className="muted">请选择要执行的操作，或取消此提案。</p>}
-      <div className="empty-actions">
+      <div className="proposal-footer">
+        {footerAction && <div className="proposal-footer-start">{footerAction}</div>}
         <button className="button button-secondary" type="button" disabled={Boolean(busy)} onClick={() => { void run('cancel'); }}>取消提案</button>
         <button className="button button-primary" type="button" onClick={event => confirm(event.currentTarget.form)} disabled={!selectedCount || Boolean(busy)}>确认执行（{selectedCount} 项）</button>
       </div>
     </form> : <>
-      <ol className="stack">
-        {batch.actions.map(action => <li className="grid min-w-0 gap-2 rounded-lg border border-[var(--line)] p-3" key={action.actionId}>
+      <ol className="proposal-actions">
+        {batch.actions.map(action => <li className="proposal-action" key={action.actionId}>
           <strong>{titleFor(action)}{action.type === 'upsert_profile' && action.mode === 'create' ? '' : ` · ${memberLabel(action)}`}{!action.selected && '（未选择）'}</strong>
           <Summary action={action} targetLabel={isTargetAction(action) ? describeTarget(action, targetItems).text : undefined} />
         </li>)}
       </ol>
-      {status === 'executed' && onDownload && <div><button className="button button-secondary" type="button" onClick={onDownload}>下载日历文件（.ics）</button></div>}
+      {(footerAction || (status === 'executed' && onDownload)) && <div className="proposal-footer">
+        {footerAction && <div className="proposal-footer-start">{footerAction}</div>}
+        {status === 'executed' && onDownload && <button className="button button-secondary" type="button" onClick={onDownload}>下载日历文件（.ics）</button>}
+      </div>}
     </>}
   </section>;
 }

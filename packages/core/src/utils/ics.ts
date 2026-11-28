@@ -1,4 +1,4 @@
-import { CalendarScheduleSchema, type CalendarSchedule } from '@pillclear/shared';
+import { CalendarScheduleSchema, type CalendarSchedule } from '@takepill/shared';
 
 const utf8 = new TextEncoder();
 
@@ -39,7 +39,7 @@ export function generateIcsSchedule(schedules: readonly CalendarSchedule[], batc
   if (iso.length !== 24) throw new RangeError('DTSTAMP must have a four-digit UTC year');
   const stamp = iso.slice(0, 19).replace(/[-:]/g, '') + 'Z';
   const key = batchKey(batchId);
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PillClear//Medication Schedule//EN'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TakePill//Medication Schedule//EN'];
 
   for (const [scheduleIndex, input] of schedules.entries()) {
     const { medication, doseNote, startDate, times, days, notes } = CalendarScheduleSchema.parse(input);
@@ -50,7 +50,7 @@ export function generateIcsSchedule(schedules: readonly CalendarSchedule[], batc
     for (const [timeIndex, time] of times.entries()) {
       lines.push(
         'BEGIN:VEVENT',
-        `UID:${key}-${scheduleIndex}-${timeIndex}@pillclear`,
+        `UID:${key}-${scheduleIndex}-${timeIndex}@takepill`,
         `DTSTAMP:${stamp}`,
         `DTSTART:${date}T${time.replace(':', '')}00`,
         `RRULE:${rule}`,

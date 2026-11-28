@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ExtractionDraftSchema, type ExtractionDraft } from '@pillclear/shared';
+import { ExtractionDraftSchema, type ExtractionDraft } from '@takepill/shared';
 import { MedicationEditor, validateMedicationFields } from '../src/components/MedicationEditor';
 
 const emptyFields = {

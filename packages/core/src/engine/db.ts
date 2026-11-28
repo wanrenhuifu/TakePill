@@ -1,5 +1,5 @@
 import type { Database, SqlJsStatic } from 'sql.js';
-import type { StorageAdapter } from '@pillclear/shared';
+import type { StorageAdapter } from '@takepill/shared';
 import type { DatabaseDrug, DatabaseInteraction, DatabaseReader, DatabaseSeverity } from '../types';
 
 export interface SqlJsLoader {

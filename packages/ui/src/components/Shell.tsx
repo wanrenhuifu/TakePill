@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { analyzeCabinet, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isManagementIntent, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@pillclear/core/browser';
-import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState } from '@pillclear/shared';
+import { ArrowRight } from 'lucide-react';
+import { analyzeCabinet, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isManagementIntent, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
+import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState } from '@takepill/shared';
 import { compressMedicationImage } from '../adapters/browser';
 import { demoScenarios, asConfirmed, type DemoScenario } from '../demo/scenarios';
 import { createBrowserModel, readModelSettings, type ModelSettings } from '../model';
 import { useAppStore, type UiAnalysis } from '../state/useAppStore';
 import { useChatHistory } from '../state/useChatHistory';
 import { WorkspaceNavigation, type WorkspaceView as View } from './WorkspaceNavigation';
-import { demoProposalDb, GUEST_CHAT_OWNER, type ChatMessageRecord } from '../storage/db';
+import { demoProposalDb, GUEST_CHAT_OWNER, type ChatMessageRecord, type ChatOrchestration } from '../storage/db';
 import { actionExamples, buildActionExample, demoProposalCabinet, demoProposalProfile, type ActionExample } from '../demo/action-examples';
 import { cancelProposal, executeProposal, listProposals, saveProposal, type ProposalRecord } from '../storage/action-proposals';
 import { ActionProposalCard } from './ActionProposalCard';
@@ -31,7 +32,7 @@ const draftOf = ({ confirmation: _confirmation, usageNote: _usageNote, ...draft 
 function downloadSchedule(schedules: readonly CalendarSchedule[], batchId: string, executedAt?: string) {
   const url = URL.createObjectURL(new Blob([generateIcsSchedule(schedules, batchId, executedAt ? new Date(executedAt) : undefined)], { type: 'text/calendar;charset=utf-8' }));
   const link = document.createElement('a');
-  link.href = url; link.download = 'pillclear-schedule.ics';
+  link.href = url; link.download = 'takepill-schedule.ics';
   document.body.append(link);
   try { link.click(); } finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
@@ -52,7 +53,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   const [demoBatchId, setDemoBatchId] = useState<string | null>();
   const [overlay, setOverlay] = useState<'settings' | 'handoff' | null>(null);
   const [settings, setSettings] = useState<ModelSettings>();
-  const [initialDemo] = useState(() => { try { return sessionStorage.getItem('pillclear-action-demo'); } catch { return null; } });
+  const [initialDemo] = useState(() => { try { return sessionStorage.getItem('takepill-action-demo'); } catch { return null; } });
   const [demoMode, setDemoMode] = useState(Boolean(initialDemo));
   const [proposalDemo, setProposalDemo] = useState<FamilyProfile | undefined>(() => initialDemo ? demoProposalProfile : undefined);
   const [proposals, setProposals] = useState<ProposalRecord[]>([]);
@@ -117,7 +118,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     return () => { stale = true; };
   }, [initialDemo]);
   function rememberDemo(id: string | null) {
-    try { if (id) sessionStorage.setItem('pillclear-action-demo', id); else sessionStorage.removeItem('pillclear-action-demo'); } catch { /* Persistence of proposals is independent of the view preference. */ }
+    try { if (id) sessionStorage.setItem('takepill-action-demo', id); else sessionStorage.removeItem('takepill-action-demo'); } catch { /* Persistence of proposals is independent of the view preference. */ }
   }
   function navigate(next: View) { setView(next); window.scrollTo(0, 0); }
   function newChat() {
@@ -136,8 +137,30 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     if (demoMode) { setDemoPrompt(text); return; }
     history.append({ role: 'user', content: text });
   }
-  function recordResult(result: FsmState) {
-    history.append({ role: 'assistant', content: '', state: result });
+  function resultText(result: FsmState): string | undefined {
+    if (result.status === 'BLOCKED') return result.guidance;
+    if (result.status === 'COMPLETE' && result.claims.length) return result.claims.map(claim => `${claim.text} ${claim.evidenceIds.map(id => `[${id}]`).join(' ')}`).join('\n');
+    return undefined;
+  }
+  function orchestrationFor(result: FsmState, text?: string, proposalBatchIds?: readonly string[]): ChatOrchestration {
+    const assistantText = text?.trim() || resultText(result);
+    const blocks: ChatOrchestration = [{ type: 'trace', phase: result.phase, status: result.status === 'BLOCKED' ? 'BLOCKED' : result.status === 'COMPLETE' ? 'COMPLETE' : 'RUNNING', label: result.status === 'BLOCKED' ? '已拦截并提供就医指引' : `已完成${result.phase === 'POST_VALIDATION' ? '结果核对' : '本阶段'}` }];
+    if (assistantText) blocks.push({ type: 'assistant_text', text: assistantText });
+    if ('analysis' in result) blocks.push({ type: 'deterministic_result', status: result.status === 'COMPLETE' ? 'COMPLETE' : 'CITED_EXPLANATION', analysis: result.analysis });
+    if (proposalBatchIds?.length) blocks.push({ type: 'proposal_refs', batchIds: [...proposalBatchIds] });
+    return blocks;
+  }
+  function recordResult(result: FsmState, text?: string, proposalBatchIds?: readonly string[]) {
+    const assistantText = text ?? resultText(result) ?? '';
+    history.append({ role: 'assistant', content: assistantText, state: result, orchestration: orchestrationFor(result, assistantText, proposalBatchIds) });
+  }
+  function recordProposalRefs(batchIds: readonly string[]) {
+    if (demoMode || !batchIds.length) return;
+    history.append({ role: 'assistant', content: '已生成待确认操作提案，请核对后再执行。', orchestration: [
+      { type: 'trace', phase: 'POST_VALIDATION', status: 'COMPLETE', label: '操作提案已生成，等待人工确认' },
+      { type: 'assistant_text', text: '已生成待确认操作提案，请核对后再执行。' },
+      { type: 'proposal_refs', batchIds: [...batchIds] },
+    ] });
   }
   function toggleDemo() {
     if (proposalLock.current) return;
@@ -190,7 +213,16 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     if (entry === 'chat') { recordUser(text.trim() || '上传药盒图片核对'); setInput(''); }
     if (blocked) { if (entry === 'chat' && !demoMode) recordResult(machine.current); return; }
     const member = profile.id;
-    if (demoMode || !model?.hasVision || !window.confirm('将压缩后的这张图片发送给你配置的识图服务，不发送家庭档案或聊天记录。仅在图片不含个人身份信息时继续。')) {
+    if (demoMode || !model?.hasVision) {
+      const reason = demoMode
+        ? '演示模式下不发送图片，已切换为手动填写。'
+        : (model?.visionDisabledReason ?? '当前未启用视觉识图，未发送图片，已切换为手动填写。');
+      machine.warn({ phase: 'EXTRACTION_AND_CONFIRMATION', code: 'VISION_UNAVAILABLE', message: reason });
+      if (!demoMode) setError(reason);
+      openEditor(entry, machine, member, demoMode, emptyDraft());
+      return;
+    }
+    if (!window.confirm('将压缩后的这张图片发送给你配置的识图服务，不发送家庭档案或聊天记录。仅在图片不含个人身份信息时继续。')) {
       machine.warn({ phase: 'EXTRACTION_AND_CONFIRMATION', code: 'VISION_UNAVAILABLE', message: '未发送图片，已切换为手动填写。' });
       openEditor(entry, machine, member, demoMode, emptyDraft()); return;
     }
@@ -299,6 +331,22 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     try { if (demoMode) setSampleItems(items => items.filter(row => row.id !== item.id)); else await store.removeCabinetItem(item.id); }
     catch { setError('未能删除药箱条目。'); }
   }
+  async function orchestrate(text: string): Promise<boolean> {
+    if (demoMode || !model?.hasOrchestration || !profile || !db || !model.orchestrate) return false;
+    if (!wantsRiskCheck(text) || !isManagementIntent(text)) return false;
+    const guard = inspectPreGuardrail(newId(), profile.id, text);
+    if (guard.status === 'BLOCKED') { recordUser(text); setState(guard); recordResult(guard); return true; }
+    try {
+      const result = await model.orchestrate({ runId: newId(), profileId: profile.id, input: text, context: { members: store.profiles, cabinets: { [profile.id]: cabinet }, db, profile }, model: { supportsTools: false, step: async () => ({ assistantText: '', toolCalls: [] }) } });
+      recordUser(text);
+      if (result.deterministicCheckResults[0]) {
+        const check = result.deterministicCheckResults[0];
+        setState({ runId: newId(), profileId: profile.id, phase: 'CITED_EXPLANATION', status: 'RUNNING', analysis: check.analysis, warnings: check.warnings.map(message => ({ phase: 'DETERMINISTIC_ANALYSIS', code: 'DATA_COVERAGE_GAP', message })) });
+      }
+      if (result.warnings.length) setProposalNotice(result.warnings.join(' '));
+      return true;
+    } catch { setProposalNotice('受限工具编排不可用，已回退到原有人工确认流程。'); return false; }
+  }
   async function propose(text: string, example?: ActionExample) {
     if (proposalLock.current) return;
     const demo = Boolean(example) || demoMode;
@@ -343,6 +391,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
         setSampleItems(items); setDemoAudit(Boolean(existing));
       }
       await saveProposal({ batch, ownerId: owner, scope, createdAt: now.toISOString(), status: 'pending', ...(recorded ? { sessionId: recorded.key.id } : {}), ...(example ? { demoSeed: { profile: demoProposalProfile, cabinet: demoProposalCabinet } } : {}) });
+      recordProposalRefs([batch.batchId]);
       const records = await listProposals(owner, scope);
       if (live === token.current && (demo || useAppStore.getState().profileEpoch === epoch)) { setProposals(records); setState(null); }
     } catch (cause) {
@@ -407,10 +456,13 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   const summary = (!demoMode && store.loading) ? '正在读取当前药箱' : (!demoMode && store.storageError) ? '当前药箱读取失败'
     : !cabinet.length ? '当前无在服药品' : '当前药箱 ' + cabinet.length + ' 种药 · ' + (highRiskCount ? '检出 ' + highRiskCount + ' 项高危风险'
     : audit ? '未检出高危项，不等同于安全' : '尚未完成本地体检');
-  function renderProposal(record: ProposalRecord) { return <div className="stack" key={record.batch.batchId}><ActionProposalCard key={record.status} batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length ? () => {
+  function renderProposal(record: ProposalRecord) {
+    const openCabinet = <button type="button" className="button button-secondary" onClick={() => { const member = record.receipt?.memberIds.find(id => id === store.activeProfileId) ?? record.receipt?.memberIds[0]; if (!demoMode && member) void store.selectProfile(member); navigate('audit'); }}>去药箱查看</button>;
+    return <ActionProposalCard key={record.batch.batchId} batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} footerAction={record.status === 'executed' ? openCabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length ? () => {
       try { downloadSchedule(record.schedules!, record.batch.batchId, record.receipt?.executedAt); setProposalNotice('已发起日历下载。'); }
       catch { setProposalNotice('未能下载日历。'); }
-    } : undefined} />{record.status === "executed" && <button type="button" className="button button-secondary" onClick={() => { const member = record.receipt?.memberIds.find(id => id === store.activeProfileId) ?? record.receipt?.memberIds[0]; if (!demoMode && member) void store.selectProfile(member); navigate("audit"); }}>去药箱查看</button>}</div>; }
+    } : undefined} />;
+  }
   const proposalFeedback = <>
     {proposalError && <p className="warning-card" role="alert">{proposalError}</p>}
     {proposalNotice && <p className="muted" role="status">{proposalNotice}</p>}
@@ -418,22 +470,23 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   </>;
   const shortcuts = <div className="pc-chat-shortcuts" aria-label="免 Key 演示与操作示例">
     {demoScenarios.map(scenario => <button className="hint-chip" key={scenario.id} type="button" disabled={busy || proposalBusy || (!db && !scenario.guardrailInput)} onClick={() => selectDemo(scenario)}>{scenario.title}</button>)}
-    {actionExamples.map(example => <button type="button" key={example.id} className="hint-chip" disabled={busy || proposalBusy} onClick={() => void propose(example.text, example)}>{example.label}</button>)}
+    {actionExamples.map(example => <button type="button" key={example.id} className="hint-chip" disabled={busy || proposalBusy} onClick={() => void propose(example.text, example)}>{example.label.replace(/^演示：/, '')}</button>)}
   </div>;
   const canUseImage = !demoMode && Boolean(model?.hasVision);
+  const visionHint = demoMode ? undefined : model?.visionDisabledReason;
   const chat = <SafetyChat input={input} setInput={setInput} onSend={() => {
     const text = input.trim();
     if (!text || proposalLock.current) return;
     setInput(''); setError(''); setProposalError(''); setProposalNotice('');
-    if (isManagementIntent(text)) void propose(text); else begin('chat', text);
+    void (async () => { if (await orchestrate(text)) return; if (isManagementIntent(text)) await propose(text); else begin('chat', text); })();
   }} onImage={blob => void image('chat', blob)} state={state} messages={messages} demo={demoMode} busy={busy || proposalBusy}
     proposals={(demoMode ? legacyCards.filter(record => demoBatchId === undefined || record.batch.batchId === demoBatchId) : linkedCards).map(record => ({ id: record.batch.batchId, createdAt: record.createdAt, card: renderProposal(record) }))}
-    feedback={proposalFeedback} shortcuts={shortcuts} canUseImage={canUseImage}
+    feedback={proposalFeedback} shortcuts={shortcuts} canUseImage={canUseImage} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')}
     heading={demoMode ? (sample?.title ?? '免 Key 演示') : '今天想核对什么？'}
-    summary={<button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}><span>{summary}</span><strong>查看药箱体检 →</strong></button>}
+    summary={<button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}><span>{summary}</span><span className="pc-cabinet-summary-go">查看药箱体检<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" /></span></button>}
     hasSession={Boolean(history.session)} onClarify={clarify} onExplain={!demoMode && model?.hasReasoning ? () => void explain() : undefined} />;
   return <div className="app-shell pc-app">
-    <WorkspaceNavigation view={view} onNavigate={navigate} onNewChat={newChat} member={demoMode ? <span className="pill">演示成员 · 与正式药箱隔离</span> : <MemberSwitcher disabled={proposalBusy} />}
+    <WorkspaceNavigation view={view} onNavigate={navigate} onNewChat={newChat} member={demoMode ? <span className="pill">演示成员 · 与正式药箱隔离</span> : <MemberSwitcher disabled={proposalBusy} />} memberName={demoMode ? '演示成员' : active?.displayName ?? '未选择成员'}
       sessions={history.sessions} activeSessionId={history.session?.id ?? null} onSelectSession={openSession} onRenameSession={history.rename}
       onDeleteSession={id => { if (history.session?.id === id) newChat(); void history.remove(id); }} demo={demoMode} onToggleDemo={toggleDemo}
       onSettings={() => setOverlay('settings')} highRiskCount={highRiskCount} disabled={proposalBusy} />
@@ -443,12 +496,13 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
       {(error || history.error) && <p className="warning-card" role="alert">{error || history.error}</p>}
       {view === 'audit' && <div className="stack">
         <div className="pc-actions"><button type="button" className="button button-primary" disabled={!db || !profile} onClick={() => begin('cabinet')}>新增药品</button>{!demoMode && model?.hasVision && <label className="button button-secondary file-button">上传药盒<input type="file" accept="image/*" disabled={busy || !profile} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void image('cabinet', file); }} /></label>}<button type="button" className="button button-secondary" disabled={!profile} onClick={() => setOverlay('handoff')}>导出就医一页纸</button></div>
+        {!demoMode && !model?.hasVision && visionHint && <p className="muted">{visionHint} <button type="button" className="button button-ghost" onClick={() => setOverlay('settings')}>前往模型设置</button></p>}
         {!profile && <p className="muted">请先在「成员档案管理」中建档，或回到新对话体验免 Key 演示。</p>}
         {db && <CabinetAudit analysis={audit} onAdd={() => begin('cabinet')} onDiscuss={discuss} />}
-        <section className="panel"><h2>在服药箱</h2>{cabinet.length ? <ul className="pc-meds">{cabinet.map(item => <li key={item.id}><div><strong>{item.productName ?? item.chineseGenericName ?? '未命名药品'}</strong><p>{item.ingredients.map(row => `${row.inn ?? row.labelName ?? '未确认成分'}${row.dosePerIntake ? ` ${row.dosePerIntake.amount} ${row.dosePerIntake.unit}` : ''}`).join('、') || '成分待核对'} · {item.frequency.kind === 'DAILY' ? `每日 ${item.frequency.dosesPerDay} 次` : '频次待核对'}</p></div><div className="pc-actions"><button type="button" className="button button-secondary" disabled={!db} onClick={() => begin('cabinet', '', item)}>编辑</button><button type="button" className="button button-ghost" onClick={() => void remove(item)}>删除</button></div></li>)}</ul> : <p className="muted">还没有药品条目。</p>}</section>
+        <section className="audit-section"><h2>在服药箱</h2>{cabinet.length ? <ul className="pc-meds">{cabinet.map(item => <li key={item.id}><div><strong>{item.productName ?? item.chineseGenericName ?? '未命名药品'}</strong><p>{item.ingredients.map(row => `${row.inn ?? row.labelName ?? '未确认成分'}${row.dosePerIntake ? ` ${row.dosePerIntake.amount} ${row.dosePerIntake.unit}` : ''}`).join('、') || '成分待核对'} · {item.frequency.kind === 'DAILY' ? `每日 ${item.frequency.dosesPerDay} 次` : '频次待核对'}</p></div><div className="pc-actions"><button type="button" className="button button-secondary" disabled={!db} onClick={() => begin('cabinet', '', item)}>编辑</button><button type="button" className="button button-ghost" onClick={() => void remove(item)}>删除</button></div></li>)}</ul> : <p className="muted">还没有药品条目。</p>}</section>
         <details className="pc-details"><summary>错峰服药时间轴</summary><SpacingSchedule analysis={audit} /></details>
       </div>}
-      {view === 'quick-check' && <QuickCheck key={profile?.id ?? 'none'} canCheck={Boolean(db && profile && !busy)} canUseImage={!demoMode && Boolean(model?.hasVision)} onStart={name => begin('quick', name)} onImage={blob => void image('quick', blob)} result={result?.result ?? null} candidateId={result?.item.id} onInvalidate={() => setCandidate(undefined)} onAdd={() => void addCandidate()} onDiscuss={text => discuss(text, result?.item)} />}
+      {view === 'quick-check' && <QuickCheck key={profile?.id ?? 'none'} canCheck={Boolean(db && profile && !busy)} canUseImage={!demoMode && Boolean(model?.hasVision)} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')} onStart={name => begin('quick', name)} onImage={blob => void image('quick', blob)} result={result?.result ?? null} candidateId={result?.item.id} onInvalidate={() => setCandidate(undefined)} onAdd={() => void addCandidate()} onDiscuss={text => discuss(text, result?.item)} />}
       {view === 'profiles' && <ProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} />}
       {view === 'chat' && chat}
       {view === 'chat' && !demoMode && legacyCards.length > 0 && <details className="pc-details"><summary>旧版操作卡（{legacyCards.length}）</summary><div className="stack">{legacyCards.map(renderProposal)}</div></details>}
@@ -456,7 +510,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     <footer className="footer"><span>本工具不能替代医生、药师或急救服务。</span><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用）</span></footer>
     </div>
     {overlay === 'settings' && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} /></Modal>}
-    {overlay === 'handoff' && profile && <Modal title="就医一页纸预览" onClose={() => setOverlay(null)}><HandoffCard profile={profile} cabinet={cabinet} analysis={audit} /></Modal>}
+    {overlay === 'handoff' && profile && <Modal title="就医一页纸" description="复诊时可出示本页。导出的文件含健康信息，请妥善保存。" onClose={() => setOverlay(null)}><HandoffCard profile={profile} cabinet={cabinet} analysis={audit} /></Modal>}
     {editor && <Modal title="人工确认药品" description="按药盒或说明书核对成分、单次剂量和频次。未确认前不执行冲突计算。" onClose={() => { setEditor(undefined); setState(null); }}><MedicationEditor key={editor.id} draft={editor.draft} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Modal>}
   </div>;
 }

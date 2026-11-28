@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, throws } from 'node:assert/strict';
-import { createConfirmationCard, MedicationSafetyMachine, type DatabaseReader } from '@pillclear/core';
-import { ConfirmedMedicationSchema, type AnalysisResult, type FsmState } from '@pillclear/shared';
+import { createConfirmationCard, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core';
+import { ConfirmedMedicationSchema, type AnalysisResult, type FsmState } from '@takepill/shared';
 import { toCabinetItem, toDraft, type EvalCase } from './cases';
 
 type BlockedState = Extract<FsmState, { status: 'BLOCKED' }>;

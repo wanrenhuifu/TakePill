@@ -7,7 +7,7 @@ import { type Connect, defineConfig, type Plugin } from 'vite';
 import { app } from './src/server.ts';
 
 const assetTypes: ReadonlyMap<string, string> = new Map([
-  ['/assets/pillclear.db.gz', 'application/gzip'],
+  ['/assets/takepill.db.gz', 'application/gzip'],
   ['/assets/sql-wasm.wasm', 'application/wasm'],
   ['/assets/sql-wasm.js', 'text/javascript'],
   ['/manifest.webmanifest', 'application/manifest+json'],
@@ -58,7 +58,7 @@ function webEdge(): Plugin {
     next();
   };
   return {
-    name: 'pillclear-web-edge',
+    name: 'takepill-web-edge',
     configureServer(server) { server.middlewares.use(middleware); },
     configurePreviewServer(server) { server.middlewares.use(middleware); },
   };
@@ -66,7 +66,7 @@ function webEdge(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), webEdge()],
-  resolve: { alias: { '@pillclear/ui': resolve(import.meta.dirname, '../../packages/ui/src') } },
+  resolve: { alias: { '@takepill/ui': resolve(import.meta.dirname, '../../packages/ui/src') } },
   optimizeDeps: { exclude: ['sql.js'] },
   build: { target: 'es2022', sourcemap: false },
 });

@@ -1,22 +1,26 @@
 {
-  "name": "@pillclear/core",
+  "name": "@takepill/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
-    "./model": "./src/llm/adapter.ts"
+    "./model": "./src/llm/adapter.ts",
+    "./factory": "./src/llm/factory.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
-    "@pillclear/shared": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.26.0",
-    "ai": "6.0.116",
+    "@ai-sdk/anthropic": "3.0.143",
+    "@ai-sdk/google": "3.0.150",
+    "@ai-sdk/openai": "3.0.145",
     "@ai-sdk/openai-compatible": "2.0.33",
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "@takepill/shared": "workspace:*",
+    "ai": "6.0.116",
     "sql.js": "1.13.0",
     "zod": "4.6.7"
   },

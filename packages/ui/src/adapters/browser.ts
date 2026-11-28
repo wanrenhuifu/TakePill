@@ -1,5 +1,5 @@
-import type { HttpAdapter, HttpResponse, MediaAdapter, MediaSource, MedicationImage, StorageAdapter } from '@pillclear/shared';
-import { MAX_MEDICATION_IMAGE_EDGE_PX, MedicationImageSchema } from '@pillclear/shared';
+import type { HttpAdapter, HttpResponse, MediaAdapter, MediaSource, MedicationImage, StorageAdapter } from '@takepill/shared';
+import { MAX_MEDICATION_IMAGE_EDGE_PX, MedicationImageSchema } from '@takepill/shared';
 import { repository } from '../storage/repository';
 
 const SQLITE_HEADER_BYTES = new TextEncoder().encode('SQLite format 3\u0000');
@@ -25,7 +25,7 @@ export async function decodeDrugDatabase(bytes: Uint8Array): Promise<Uint8Array>
       const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
       decoded = new Uint8Array(await new Response(stream).arrayBuffer());
     } catch {
-      throw new Error('本地药库 gzip 解压失败，请重新构建 pillclear.db.gz');
+      throw new Error('本地药库 gzip 解压失败，请重新构建 takepill.db.gz');
     }
     if (!hasSqliteHeader(decoded)) throw new Error('本地药库解压后格式不正确：缺少 SQLite 文件头');
     return decoded;
@@ -35,7 +35,7 @@ export async function decodeDrugDatabase(bytes: Uint8Array): Promise<Uint8Array>
 }
 
 export class BrowserStorageAdapter implements StorageAdapter {
-  public constructor(private readonly dbUrl = '/assets/pillclear.db.gz') {}
+  public constructor(private readonly dbUrl = '/assets/takepill.db.gz') {}
   public async loadDrugDatabase(): Promise<Uint8Array> {
     const response = await fetch(this.dbUrl);
     if (!response.ok) throw new Error(`本地药库加载失败：HTTP ${response.status}`);

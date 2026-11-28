@@ -1,8 +1,8 @@
 import {
   ActionProposalBatchSchema, CabinetItemSchema, CalendarScheduleSchema, EntityIdSchema, FamilyProfileSchema, TimestampSchema,
   type ActionProposal, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type FamilyProfile,
-} from '@pillclear/shared';
-import { demoProposalDb, GUEST_CHAT_OWNER, localDb, type PillClearDb } from './db';
+} from '@takepill/shared';
+import { demoProposalDb, GUEST_CHAT_OWNER, localDb, type TakePillDb } from './db';
 
 interface OwnerSnapshot { profile: FamilyProfile; cabinet: CabinetItem[] }
 
@@ -32,7 +32,7 @@ export interface ProposalExecutionResult {
   alreadyHandled: boolean;
 }
 
-function database(scope: ProposalRecord['scope']): PillClearDb {
+function database(scope: ProposalRecord['scope']): TakePillDb {
   if (scope === 'demo') return demoProposalDb;
   if (scope === 'formal') return localDb;
   throw new Error('无法识别操作提议所属的空间。');
@@ -55,7 +55,7 @@ function sortedCabinet(cabinet: CabinetItem[]): CabinetItem[] {
   return [...cabinet].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-const readCabinet = (db: PillClearDb, ownerId: string) => db.cabinetItems.where('profileId').equals(ownerId).toArray();
+const readCabinet = (db: TakePillDb, ownerId: string) => db.cabinetItems.where('profileId').equals(ownerId).toArray();
 
 function sameRecord(stored: StoredProposal, record: ProposalRecord): boolean {
   return stored.ownerId === record.ownerId && stored.scope === record.scope && stored.createdAt === record.createdAt && stored.sessionId === record.sessionId;
@@ -108,7 +108,7 @@ export async function listProposals(ownerId: string | null, scope: ProposalRecor
   return records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(publicRecord);
 }
 
-async function requireProposal(db: PillClearDb, record: ProposalRecord): Promise<StoredProposal> {
+async function requireProposal(db: TakePillDb, record: ProposalRecord): Promise<StoredProposal> {
   const stored = await db.actionProposals.get(record.batch.batchId);
   if (!stored || !sameRecord(stored, record) || !sameBatchTargets(stored.batch, record.batch)) {
     throw new Error('找不到属于该成员的操作提议。');

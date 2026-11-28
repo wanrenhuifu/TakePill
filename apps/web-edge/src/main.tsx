@@ -1,8 +1,9 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { openDatabase, type DatabaseReader } from '@pillclear/core/browser';
-import { BrowserStorageAdapter, Shell } from '@pillclear/ui';
+import { openDatabase, type DatabaseReader } from '@takepill/core/browser';
+import { BrowserStorageAdapter, Shell, migrateLegacyStorage } from '@takepill/ui';
 import type { SqlJsStatic } from 'sql.js';
+import '@fontsource-variable/geist';
 import './styles.css';
 
 type DatabaseState =
@@ -42,7 +43,7 @@ function loadSqlJs(): Promise<SqlJsStatic> {
   });
 }
 
-function App() {
+function App({ storageWarning }: { storageWarning: string | null }) {
   const [database, setDatabase] = useState<DatabaseState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
@@ -82,9 +83,26 @@ function App() {
           </button>
         </div>
       )}
+      {storageWarning && (
+        <div className="db-error" role="alert">
+          <strong>旧版本地数据迁移未完成</strong>
+          <span>{storageWarning}</span>
+          <span>可以继续使用当前药箱；如需保留旧数据，请先不要清除浏览器站点数据，然后重试。</span>
+        </div>
+      )}
       <Shell db={database.status === 'ready' ? database.db : null} />
     </>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+void (async () => {
+  let storageWarning: string | null = null;
+  try {
+    await migrateLegacyStorage();
+  } catch (error) {
+    storageWarning = error instanceof Error ? error.message : String(error);
+  }
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode><App storageWarning={storageWarning} /></StrictMode>,
+  );
+})();

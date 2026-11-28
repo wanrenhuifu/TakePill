@@ -1,4 +1,4 @@
-import type { HttpAdapter, HttpResponse } from '@pillclear/shared';
+import type { HttpAdapter, HttpResponse } from '@takepill/shared';
 
 export const DEFAULT_API_TIMEOUT_MS = 8000;
 

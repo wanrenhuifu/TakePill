@@ -1,5 +1,5 @@
-import { FAERS_LIMITATION } from '@pillclear/shared';
-import type { EvidenceItem } from '@pillclear/shared';
+import { FAERS_LIMITATION } from '@takepill/shared';
+import type { EvidenceItem } from '@takepill/shared';
 import { CachedHttpJsonClient } from './http';
 
 const jsonHeaders = { Accept: 'application/json' } as const;

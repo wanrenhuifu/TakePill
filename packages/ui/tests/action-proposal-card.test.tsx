@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ActionProposalBatchSchema } from '@pillclear/shared';
+import { ActionProposalBatchSchema } from '@takepill/shared';
 import { ActionProposalCard } from '../src/components/ActionProposalCard';
 import { actionExamples, buildActionExample, demoProposalCabinet } from '../src/demo/action-examples';
 

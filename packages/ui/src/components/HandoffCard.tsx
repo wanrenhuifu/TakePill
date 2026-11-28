@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { CabinetItem, FamilyProfile } from '@pillclear/shared';
+import type { CabinetItem, FamilyProfile } from '@takepill/shared';
 import { riskLabel, type UiAnalysis } from '../state/useAppStore';
 import { downloadHandoffPng, printHandoff, type HandoffDocument } from './handoffExport';
 import { RiskBadge } from './RiskBadge';
@@ -123,46 +123,42 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
   }
 
   return (
-    <section className="panel handoff-card">
-      <div className="panel-heading">
-        <div>
-          <h2>{handoff.title}</h2>
-          <p>复诊时可出示本页。导出的文件含健康信息，请妥善保存。</p>
-        </div>
-        <div className="empty-actions">
-          <button type="button" className="button button-secondary" onClick={print}>打印</button>
-          <button type="button" className="button button-secondary" disabled={exporting} onClick={() => void download()}>
-            {exporting ? '正在生成 PNG…' : '下载 PNG'}
-          </button>
-        </div>
+    <section className="handoff-card">
+      <div className="handoff-actions">
+        <button type="button" className="button button-secondary" onClick={print}>打印</button>
+        <button type="button" className="button button-secondary" disabled={exporting} onClick={() => void download()}>
+          {exporting ? '正在生成 PNG…' : '下载 PNG'}
+        </button>
       </div>
       {exportError && <p className="warning-card" role="alert">{exportError}</p>}
 
-      <div className="handoff-grid" style={{ overflowWrap: 'anywhere' }}>
+      <div className="handoff-grid">
         {profileFields.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
       </div>
 
-      <div className="handoff-section" style={{ overflowWrap: 'anywhere' }}>
+      <div className="handoff-section">
         <h3>在服药物与保健品</h3>
         {medications.length === 0 ? (
           <p className="handoff-empty">{emptyMedications}</p>
         ) : (
-          <table className="handoff-table" aria-label="在服药物与保健品">
-            <thead><tr><th scope="col">名称</th><th scope="col">活性成分与单次剂量</th><th scope="col">服用频次</th></tr></thead>
-            <tbody>
-              {medications.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.name}</td>
-                  <td>{item.ingredients.map((line, index) => <div key={index}>{line}</div>)}</td>
-                  <td>{item.frequency}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="handoff-table-wrap">
+            <table className="handoff-table" aria-label="在服药物与保健品">
+              <thead><tr><th scope="col">名称</th><th scope="col">活性成分与单次剂量</th><th scope="col">服用频次</th></tr></thead>
+              <tbody>
+                {medications.map((item) => (
+                  <tr key={item.id}>
+                    <td data-label="名称">{item.name}</td>
+                    <td data-label="活性成分与剂量">{item.ingredients.map((line, index) => <div key={index}>{line}</div>)}</td>
+                    <td data-label="服用频次">{item.frequency}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
-      <div className="handoff-section" style={{ overflowWrap: 'anywhere' }}>
+      <div className="handoff-section">
         <div className="handoff-risk-head">
           <h3>红黄风险与证据</h3>
           {current && <RiskBadge level={current.report.overallRisk} />}

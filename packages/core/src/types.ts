@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ActiveIngredientSchema, CabinetItemSchema, ConflictReportSchema, DoseSchema, EvidencePackSchema, FamilyProfileSchema } from '@pillclear/shared';
+import type { ActiveIngredientSchema, CabinetItemSchema, ConflictReportSchema, DoseSchema, EvidencePackSchema, FamilyProfileSchema } from '@takepill/shared';
 
 export type ActiveIngredient = z.infer<typeof ActiveIngredientSchema>;
 export type CabinetItem = z.infer<typeof CabinetItemSchema>;

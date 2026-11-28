@@ -1,4 +1,4 @@
-import type { RiskLevel } from '@pillclear/shared';
+import type { RiskLevel } from '@takepill/shared';
 import type { EvalItem } from './cases';
 
 export type OverdoseMarker = 'YES' | 'NO' | 'UNKNOWN';

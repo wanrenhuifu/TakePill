@@ -1,4 +1,4 @@
-import { RiskAssessmentSchema } from '@pillclear/shared';
+import { RiskAssessmentSchema } from '@takepill/shared';
 import type { CabinetItem, ConflictReport, FamilyProfile } from '../types';
 import { ingredientKey, normalizeName } from './normalize';
 

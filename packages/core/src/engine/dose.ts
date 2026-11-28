@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DoseSchema } from '@pillclear/shared';
+import { DoseSchema } from '@takepill/shared';
 import type { CabinetItem, Dose } from '../types';
 import { ingredientKey } from './normalize';
 
