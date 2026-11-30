@@ -8,8 +8,9 @@ const dist = resolve(root, 'apps/web-edge/dist');
 const sqliteHeader = 'SQLite format 3\u0000';
 const gzipMagic = [0x1f, 0x8b] as const;
 const maxGzBytes = 10 * 1024 * 1024;
+const homepage = 'https://takepill.pages.dev/';
 const files = [
-  'index.html', '_worker.js', '_routes.json', '_headers', 'manifest.webmanifest',
+  'index.html', '_worker.js', '_routes.json', '_headers', 'manifest.webmanifest', 'robots.txt', 'sitemap.xml',
   'assets/takepill.db.gz', 'assets/sql-wasm.js', 'assets/sql-wasm.wasm',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
 ];
@@ -32,6 +33,34 @@ if (routes.version !== 1 || !Array.isArray(routes.include) || routes.include.len
 const headers = await readFile(resolve(dist, '_headers'), 'utf8');
 if (!/^\/\*\.wasm\r?\n[ \t]+Content-Type: application\/wasm\r?$/m.test(headers)) {
   throw new Error('Pages 静态响应头缺少 WASM MIME 类型规则。');
+}
+
+const headerBlocks = headers.split(/\r?\n(?=\S)/).map((block) => block.trimEnd().split(/\r?\n/));
+for (const [url, expected] of [
+  ['/robots.txt', 'Content-Type: text/plain; charset=utf-8'],
+  ['/sitemap.xml', 'Content-Type: application/xml; charset=utf-8'],
+  [homepage, `Link: <${homepage}>; rel="canonical"`],
+] as const) {
+  if (!headerBlocks.some(([pattern, ...fields]) => pattern === url && fields.some((field) => field.trim() === expected))) {
+    throw new Error(`Pages 静态响应头 ${url} 缺少 ${expected}`);
+  }
+}
+
+const robots = await readFile(resolve(dist, 'robots.txt'), 'utf8');
+if (!/^User-agent: \*\r?$/m.test(robots) || !robots.split(/\r?\n/).includes(`Sitemap: ${homepage}sitemap.xml`)) {
+  throw new Error('robots.txt 缺少默认爬虫规则或正式站点地图地址。');
+}
+
+const sitemap = await readFile(resolve(dist, 'sitemap.xml'), 'utf8');
+const sitemapUrls = Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), (match) => match[1]);
+if (!sitemap.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">') ||
+    sitemapUrls.length !== 1 || sitemapUrls[0] !== homepage) {
+  throw new Error('sitemap.xml 应只列出 TakePill 正式首页。');
+}
+
+const html = await readFile(resolve(dist, 'index.html'), 'utf8');
+if (!html.includes(`<link rel="canonical" href="${homepage}"`)) {
+  throw new Error('首页 canonical 与站点地图地址不一致。');
 }
 
 const { default: worker } = await import(pathToFileURL(resolve(dist, '_worker.js')).href) as {
