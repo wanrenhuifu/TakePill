@@ -1,9 +1,11 @@
 import type { ActiveIngredient } from '../types';
 
 export function normalizeName(value: string): string {
-  return value.normalize('NFKC').trim().toLocaleLowerCase().replace(/[\s_]+/g, ' ');
+  return value.normalize('NFKC').trim().toLowerCase().replace(/[\s_]+/g, ' ');
 }
 
 export function ingredientKey(ingredient: ActiveIngredient): string {
-  return normalizeName(ingredient.inn ?? ingredient.labelName ?? ingredient.rxcui ?? '');
+  const name = normalizeName(ingredient.inn ?? ingredient.labelName ?? '');
+  if (name === '对乙酰氨基酚' || name === 'paracetamol') return 'acetaminophen';
+  return name || (ingredient.rxcui ? 'rxcui:' + ingredient.rxcui : '');
 }

@@ -43,6 +43,8 @@ export function Modal({ title, description, onClose, children, drawer = false, c
           }}
           // Accidental taps outside should not discard an in-progress edit.
           onPointerDownOutside={(event) => event.preventDefault()}
+          onInteractOutside={(event) => event.preventDefault()}
+          onFocusOutside={(event) => event.preventDefault()}
         >
           <header className="modal-header">
             <div>

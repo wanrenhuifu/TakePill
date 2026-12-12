@@ -1,6 +1,7 @@
-import { useId, useState, type FormEvent } from 'react';
-import { FamilyProfileSchema, type FamilyProfile } from '@takepill/shared';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { FamilyProfileSchema, LocalWorkspaceBackupSchema, type FamilyProfile } from '@takepill/shared';
 import { useAppStore } from '../state/useAppStore';
+import { clearAllLocalData, exportLocalBackup, restoreLocalBackup } from '../storage/repository';
 import { Modal } from './Modal';
 
 const AGE_LABELS: Record<FamilyProfile['ageGroup'], string> = {
@@ -58,10 +59,22 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
   const [deletion, setDeletion] = useState<{ profile: FamilyProfile; epoch: number } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const blocked = disabled || loading || deleting;
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState('');
+  const [backupError, setBackupError] = useState('');
+  const savingEditorRef = useRef(false);
+  const blocked = disabled || loading || deleting || backupBusy;
+
+  useEffect(() => {
+    if (!savingEditorRef.current) {
+      setEditor(null);
+      setDeletion(null);
+    }
+  }, [profileEpoch]);
 
   function openNew() {
-    setEditor({ mode: 'new', epoch: profileEpoch, profile: {
+    if (blocked) return;
+    setEditor({ mode: 'new', epoch: useAppStore.getState().profileEpoch, profile: {
       id: `member-${crypto.randomUUID()}`, displayName: '', ageGroup: 'UNKNOWN', sex: 'UNKNOWN',
       pregnancy: 'UNKNOWN', breastfeeding: 'UNKNOWN', liverFunction: 'UNKNOWN', kidneyFunction: 'UNKNOWN',
       allergies: { status: 'UNKNOWN' }, chronicConditions: { status: 'UNKNOWN' },
@@ -82,6 +95,69 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
     }
   }
 
+  async function handleExportBackup() {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const backup = await exportLocalBackup();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `takepill-backup-${backup.exportedAt.slice(0, 10)}.json`;
+      document.body.append(link);
+      try { link.click(); } finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      setBackupNotice(`已导出 ${backup.profiles.length} 份档案与 ${backup.cabinetItems.length} 条药箱记录（不包含 API Key 或模型配置）。`);
+    } catch {
+      setBackupError('导出本机备份失败，请重试。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreFile(file: File) {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const raw: unknown = JSON.parse(await file.text());
+      const parsed = LocalWorkspaceBackupSchema.safeParse(raw);
+      if (!parsed.success) {
+        setBackupError('备份文件格式不符合 TakePill 备份规范，未修改现有数据。');
+        return;
+      }
+      if (!window.confirm(`确认从备份恢复 ${parsed.data.profiles.length} 份档案与 ${parsed.data.cabinetItems.length} 条药箱记录？这将替换当前本机档案、药箱和对话记录。`)) {
+        return;
+      }
+      const restored = await restoreLocalBackup(parsed.data, 'replace');
+      await load();
+      setBackupNotice(`已恢复 ${restored.profiles} 份档案与 ${restored.cabinetItems} 条药箱记录。`);
+    } catch {
+      setBackupError('未能读取或恢复该备份文件，现有本地数据保持不变。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleClearAll() {
+    if (blocked) return;
+    if (!window.confirm('将清空本机所有家庭档案、药箱、对话与操作卡记录（保留模型设置）。建议先导出备份，确定继续清空？')) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      await clearAllLocalData({ includeSettings: false });
+      await load();
+      setBackupNotice('已清空本机所有家庭档案、药箱、对话与操作卡记录（模型设置已保留）。');
+    } catch {
+      setBackupError('清空本地资料时出错，请重试。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
       <header className="profiles-toolbar" aria-label="家庭档案管理">
@@ -91,6 +167,30 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
           {storageError && <button type="button" className="button button-secondary" disabled={blocked} onClick={() => void load()}>重试读取</button>}
         </div>
       </header>
+      <details className="pc-details">
+        <summary>本机数据备份、恢复与清空</summary>
+        <div className="stack">
+          <p className="muted">家庭档案与药箱保存在当前浏览器本地存储（IndexedDB）。导出的 JSON 备份仅含档案与药箱，不包含 API Key 或模型配置。</p>
+          <div className="pc-actions">
+            <button type="button" className="button button-secondary" disabled={blocked} onClick={() => void handleExportBackup()}>
+              导出本机备份 JSON
+            </button>
+            <label className="button button-secondary file-button">
+              从备份 JSON 恢复
+              <input type="file" accept="application/json,.json" disabled={blocked} onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void handleRestoreFile(file);
+              }} />
+            </label>
+            <button type="button" className="button button-ghost button-danger" disabled={blocked} onClick={() => void handleClearAll()}>
+              清空本机所有档案与药箱
+            </button>
+          </div>
+          {backupNotice && <p className="muted" role="status">{backupNotice}</p>}
+          {backupError && <p className="inline-error" role="alert">{backupError}</p>}
+        </div>
+      </details>
       {storageError && <p role="alert" className="inline-error">{storageError}</p>}
       {!profiles.length && !storageError && <p className="muted">{loading ? '正在读取本地家庭档案…' : '还没有家庭成员，先为自己或家人建一份档案。'}</p>}
       {profiles.length > 0 && <ul className="profile-list">
@@ -124,12 +224,19 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
           );
         })}
       </ul>}
-      {editor && editor.epoch === profileEpoch && (
+      {editor && (
         <ProfileEditor key={editor.profile.id} editor={editor} disabled={blocked} close={() => setEditor(null)} save={async (profile) => {
           if (blocked || useAppStore.getState().profileEpoch !== editor.epoch) throw new Error('当前成员已切换。');
-          await saveProfile(profile);
-          setEditor((open) => open === editor ? null : open);
-          if (editor.mode === 'new' && useAppStore.getState().profileEpoch === editor.epoch) await selectProfile(profile.id);
+          savingEditorRef.current = true;
+          try {
+            await saveProfile(profile);
+            if (editor.mode === 'new' && useAppStore.getState().activeProfileId !== profile.id) {
+              await selectProfile(profile.id);
+            }
+            setEditor((open) => open === editor ? null : open);
+          } finally {
+            savingEditorRef.current = false;
+          }
         }} />
       )}
       {deletion && deletion.epoch === profileEpoch && (

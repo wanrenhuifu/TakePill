@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ExtractionDraftSchema, DoseUnitSchema, type Dose, type ExtractionDraft } from '@takepill/shared';
+import { ConfirmedMedicationSchema, ExtractionDraftSchema, DoseUnitSchema, type ConfirmedMedication, type Dose, type ExtractionDraft } from '@takepill/shared';
+
+type MedicationDetails = Pick<ConfirmedMedication, 'specification' | 'route'>;
 
 export interface MedicationEditorProps {
   draft: ExtractionDraft;
-  onConfirm: (draft: ExtractionDraft) => void | Promise<void>;
+  details?: MedicationDetails;
+  onConfirm: (draft: ExtractionDraft, details?: MedicationDetails) => void | Promise<void>;
   /** The submit button caption. */
   label?: string;
 }
@@ -44,13 +47,20 @@ type MedicationFields = Pick<ExtractionDraft, 'category'> & {
   ingredients: IngredientRow[];
 };
 
-type Validation = { draft: ExtractionDraft } | { errors: FieldErrors; formError?: string };
+type Validation = { draft: ExtractionDraft; details?: MedicationDetails } | { errors: FieldErrors; formError?: string };
 
 /** Translates form values without guessing missing amounts, frequencies, or identifiers. */
 export function validateMedicationFields({
   productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, contraindicationExcerpts, ingredients,
-}: MedicationFields): Validation {
+}: MedicationFields, details?: MedicationDetails): Validation {
   const errors: FieldErrors = {};
+  const nextDetails: MedicationDetails = {};
+  for (const field of ['specification', 'route'] as const) {
+    const value = details?.[field]?.trim();
+    if (!value) continue;
+    if (ConfirmedMedicationSchema.shape[field].safeParse(value).success) nextDetails[field] = value;
+    else errors[field] = field === 'specification' ? '规格不能超过 500 个字符。' : '给药途径不能超过 100 个字符。';
+  }
   const nextProductName = optionalText(productName);
   const nextGenericName = optionalText(chineseGenericName);
   const nextIngredients = ingredients.map(({ id, labelName, inn, rxcui, amount, unit }) => {
@@ -100,7 +110,7 @@ export function validateMedicationFields({
     }
   }
   if (!parsed.success || Object.keys(errors).length) return { errors, formError };
-  return { draft: parsed.data };
+  return Object.keys(nextDetails).length ? { draft: parsed.data, details: nextDetails } : { draft: parsed.data };
 }
 
 function Field({ title, id, error, render }: {
@@ -121,10 +131,11 @@ function Field({ title, id, error, render }: {
 
 export function MedicationEditor(props: MedicationEditorProps) {
   // A new source draft is a fresh confirmation session. Equivalent prop values keep local edits.
-  return <MedicationForm key={JSON.stringify(props.draft)} {...props} />;
+  const key = JSON.stringify([props.draft, props.details?.specification ?? '', props.details?.route ?? '']);
+  return <MedicationForm key={key} {...props} />;
 }
 
-function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: MedicationEditorProps) {
+function MedicationForm({ draft, details, onConfirm, label = '确认用药信息' }: MedicationEditorProps) {
   const prefix = useId();
   const form = useRef<HTMLFormElement>(null);
   const focusAfterRender = useRef<string | null>(null);
@@ -132,6 +143,8 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
   const nextIngredientId = useRef(draft.ingredients.length);
   const [productName, setProductName] = useState(draft.productName ?? '');
   const [chineseGenericName, setChineseGenericName] = useState(draft.chineseGenericName ?? '');
+  const [specification, setSpecification] = useState(details?.specification ?? '');
+  const [route, setRoute] = useState(details?.route ?? '');
   const [category, setCategory] = useState(draft.category);
   const [frequency, setFrequency] = useState(draft.frequency.kind);
   const [dailyFrequency, setDailyFrequency] = useState(draft.frequency.kind === 'DAILY' ? String(draft.frequency.dosesPerDay) : '');
@@ -203,7 +216,7 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
       productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, ingredients,
       contraindicationExcerpts: excerpts === draft.contraindicationExcerpts.join('\n')
         ? draft.contraindicationExcerpts : excerpts.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
-    });
+    }, { specification, route });
     if ('errors' in result) {
       if (Object.keys(result.errors).length > 0) focusAfterRender.current = 'invalid';
       setErrors(result.errors);
@@ -214,7 +227,7 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
     submission.current = true;
     setPending(true);
     try {
-      await onConfirm(result.draft);
+      await onConfirm(result.draft, result.details);
     } catch {
       setSubmitError('暂时无法确认用药信息。已保留本次填写，请重试。');
     } finally {
@@ -233,6 +246,12 @@ function MedicationForm({ draft, onConfirm, label = '确认用药信息' }: Medi
           )} />
           <Field title="中文通用名" id={fieldId('chineseGenericName')} render={(props) => (
             <input {...props} value={chineseGenericName} onChange={(event) => { setChineseGenericName(event.target.value); clearErrors('productName'); }} />
+          )} />
+          <Field title="规格（可留空）" id={fieldId('specification')} error={errors.specification} render={(props) => (
+            <input {...props} value={specification} onChange={(event) => { setSpecification(event.target.value); clearErrors('specification'); }} />
+          )} />
+          <Field title="给药途径（可留空）" id={fieldId('route')} error={errors.route} render={(props) => (
+            <input {...props} value={route} onChange={(event) => { setRoute(event.target.value); clearErrors('route'); }} />
           )} />
           <Field title="类型" id={fieldId('category')} render={(props) => (
             <select {...props} value={category} onChange={(event) => { setCategory(event.target.value as ExtractionDraft['category']); clearErrors(); }}>

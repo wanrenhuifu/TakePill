@@ -38,6 +38,78 @@ function profileFindings(result: ReturnType<typeof analyzeCabinet>, kind: string
 }
 
 describe('deterministic profile rules', () => {
+  it('flags only the matching item and cites the confirmed ingredient without copying unrelated history', () => {
+    const combination = item('combination', 'metformin');
+    combination.ingredients.push({ inn: 'codeine', labelName: '可待因', rxcui: null, dosePerIntake: null });
+    const result = analyzeCabinet('member-1', [combination, item('other', 'warfarin')], db, now, profile({
+      allergies: { status: 'REPORTED', entries: ['  METFORMIN ', 'metformin', '可待因', '无关过敏史'] },
+    }));
+    expect(result.report.overallRisk).toBe('HIGH');
+    const findings = profileFindings(result, 'ALLERGY');
+    expect(findings).toHaveLength(1);
+    const [match] = findings;
+    expect(match).toMatchObject({ itemIds: ['combination'], assessment: { level: 'HIGH' } });
+    const cited = result.evidence.items.filter(({ id }) => match?.assessment.evidenceIds.includes(id));
+    expect(cited).toEqual([expect.objectContaining({
+      source: 'LOCAL_RULE', sourceReference: 'LOCAL_RULE:ALLERGY_INGREDIENT_MATCH',
+      excerpt: expect.stringContaining('metformin、可待因'),
+    })]);
+    expect(JSON.stringify(result)).not.toContain('无关过敏史');
+  });
+
+  it('uses the shared ingredient key for reported and confirmed names across languages', () => {
+    const result = analyzeCabinet('member-1', [item('a', 'acetaminophen')], db, now, profile({
+      allergies: { status: 'REPORTED', entries: ['对乙酰氨基酚'] },
+    }));
+    expect(profileFindings(result, 'ALLERGY')).toMatchObject([{ itemIds: ['a'], assessment: { level: 'HIGH' } }]);
+  });
+
+  it('warns once about unknown food coverage without fabricating a food pair or requiring a profile', () => {
+    const result = analyzeCabinet('member-1', [item('a', 'warfarin'), item('b', 'metformin')], db, now);
+    expect(result.warnings.filter((warning) => warning.includes('食物'))).toEqual([expect.stringContaining('UNKNOWN')]);
+    expect(profileFindings(result, 'DRUG_FOOD')).toEqual([]);
+    expect(analyzeCabinet('member-1', [], db, now).warnings).toEqual([]);
+  });
+
+  it('does not infer allergies from partial matches, product names, notes or bare RxCUIs', () => {
+    const product = item('codeine', 'metformin');
+    product.usageNote = 'warfarin';
+    product.ingredients.push({ inn: null, labelName: null, rxcui: '12345', dosePerIntake: null });
+    const result = analyzeCabinet('member-1', [product], db, now, profile({
+      allergies: { status: 'REPORTED', entries: ['met', 'metformin XR', 'codeine', 'warfarin', '12345'] },
+    }));
+    expect(profileFindings(result, 'ALLERGY')).toEqual([]);
+    expect(result.report.overallRisk).toBe('UNKNOWN');
+  });
+
+  it('keeps one explicit condition coverage gap alongside a known high risk without inferring disease rules', () => {
+    const result = analyzeCabinet('member-1', [item('a', 'isotretinoin'), item('b', 'metformin')], db, now, profile({
+      pregnancy: 'YES', chronicConditions: { status: 'REPORTED', entries: ['肾病', '其他病史'] },
+    }));
+    expect(result.report.overallRisk).toBe('HIGH');
+    const gaps = profileFindings(result, 'DRUG_CONDITION');
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ itemIds: ['a', 'b'], assessment: { level: 'UNKNOWN', basis: 'INSUFFICIENT_EVIDENCE' } });
+    const cited = result.evidence.items.filter(({ id }) => gaps[0]?.assessment.evidenceIds.includes(id));
+    expect(cited).toEqual([expect.objectContaining({ source: 'LOCAL_RULE', sourceReference: 'LOCAL_RULE:REPORTED_CONDITIONS_NOT_COVERED' })]);
+    expect(JSON.stringify(result)).not.toContain('肾病');
+  });
+
+  it('retains the reported condition gap without ingredients but creates no finding for an empty cabinet', () => {
+    const member = profile({ chronicConditions: { status: 'REPORTED', entries: ['待核对'] } });
+    const result = analyzeCabinet('member-1', [{ ...item('a', 'codeine'), ingredients: [] }], db, now, member);
+    expect(profileFindings(result, 'DRUG_CONDITION')[0]?.assessment.level).toBe('UNKNOWN');
+    expect(analyzeCabinet('member-1', [], db, now, member).report.findings).toEqual([]);
+  });
+
+  it.each(['UNKNOWN', 'NONE_REPORTED'] as const)('adds no blanket finding for %s histories', (status) => {
+    const result = analyzeCabinet('member-1', [item('a', 'codeine')], db, now, profile({
+      allergies: { status }, chronicConditions: { status },
+    }));
+    expect(result.report.findings.filter(({ id }) => id.startsWith('profile-rule-'))).toEqual([]);
+    expect(result.report.overallRisk).toBe('UNKNOWN');
+  });
+
   it('marks isotretinoin during pregnancy HIGH with LOCAL_RULE evidence', () => {
     const result = analyzeCabinet('member-1', [item('accutane', 'isotretinoin')], db, now, profile({ pregnancy: 'YES' }));
     expect(result.report.overallRisk).toBe('HIGH');

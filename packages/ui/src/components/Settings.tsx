@@ -377,9 +377,9 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
         </fieldset>
 
         <details className="pc-details settings-mcp">
-          <summary>远程 MCP（实验预留）</summary>
+          <summary>远程 MCP（只读外部证据）</summary>
           <fieldset disabled={loading || saving} className="stack">
-            <p className="muted">实验预留：当前仅验证端点连通性，暂未接入用药安全检索主流程。</p>
+            <p className="muted">可选扩展：配置后并经你在对话中单次授权，受限编排仅发送标准药名或成分名向该只读 MCP 查询说明书/参考摘要（绝不发送家庭档案或药箱）。未配置或连接失败时不影响本机安全判定。</p>
             <div className="form-grid">
               <label>
                 Streamable HTTP 地址

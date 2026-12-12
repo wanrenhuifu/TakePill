@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CabinetAuditReportSchema, CabinetItemSchema, ConfirmedMedicationSchema, ConflictReportSchema,
-  EvidenceItemSchema, EvidencePackSchema, ExtractionDraftSchema, FamilyProfileSchema, FAERS_LIMITATION,
-  FsmPhaseSchema, FsmStateSchema, FsmWarningSchema, HumanConfirmationCardSchema, MedicationImageSchema,
-  QuickCheckInputSchema, QuickCheckResultSchema, RiskAssessmentSchema, RiskLevelSchema,
+  CabinetAuditReportSchema, CabinetAuditRequestSchema, CabinetAuditResultSchema, CabinetItemSchema, ConfirmedMedicationSchema, ConflictReportSchema,
+  EvidenceDraftItemSchema, EvidenceItemSchema, EvidencePackSchema, ExtractionDraftSchema, FamilyProfileSchema, FAERS_LIMITATION,
+  FsmPhaseSchema, FsmStateSchema, FsmWarningSchema, HumanConfirmationCardSchema, LocalWorkspaceBackupSchema, MedicationImageSchema,
+  QuickCheckInputSchema, QuickCheckRequestSchema, QuickCheckResultSchema, RiskAssessmentSchema, RiskLevelSchema,
+  SourceEvidenceRequestSchema, SourceEvidenceResultSchema, SpacingRecommendationSchema,
+  HandoffCardInputSchema, HandoffCardSnapshotSchema, DemoScenarioIdSchema, DemoScenarioResultSchema,
 } from '../src/index';
 
 const now = '2026-11-23T12:00:00Z';
@@ -52,6 +54,8 @@ describe('风险和成员', () => {
     rejects(FamilyProfileSchema, { ...profile, pregnancy: false });
     rejects(FamilyProfileSchema, { ...profile, ageGroup: 'young' });
     rejects(FamilyProfileSchema, { ...profile, displayName: '  ' });
+    passes(LocalWorkspaceBackupSchema, { version: 1, exportedAt: now, profiles: [profile], cabinetItems: [{ ...confirmed, profileId, id: 'item-1' }] });
+    rejects(LocalWorkspaceBackupSchema, { version: 1, exportedAt: now, profiles: [profile], cabinetItems: [{ ...confirmed, profileId: 'missing-member', id: 'item-1' }] });
   });
 });
 
@@ -82,19 +86,34 @@ describe('药品、确认卡和买前沙盒', () => {
     rejects(MedicationImageSchema, { ...image, bytes: new Uint8Array() });
     passes(QuickCheckResultSchema, { ...analysis, candidateId: 'item-2', candidate: confirmed });
     rejects(QuickCheckResultSchema, { ...analysis, candidateId: 'item-2', candidate: draft });
+    passes(QuickCheckRequestSchema, { profileId, source: 'MANUAL', profile, calculatedAt: now });
+    rejects(QuickCheckRequestSchema, { profileId, source: 'MANUAL', profile: { ...profile, id: 'other' } });
   });
 });
 
 describe('证据、冲突和药箱体检', () => {
-  it('证据编号唯一；FAERS 必须带非因果说明', () => {
+  it('证据编号唯一；FAERS 必须带非因果说明；外部请求严禁携带成员档案', () => {
     passes(EvidencePackSchema, evidence);
     rejects(EvidenceItemSchema, { ...e1, id: '[E1]' });
     rejects(EvidencePackSchema, { items: [e1, e1] });
     rejects(EvidenceItemSchema, { ...e1, source: 'OPENFDA_FAERS' });
     passes(EvidenceItemSchema, { ...e1, source: 'OPENFDA_FAERS', limitation: FAERS_LIMITATION });
+    rejects(EvidenceDraftItemSchema, { source: 'OPENFDA_FAERS', title: '事件', excerpt: '频次', sourceReference: 'faers:1' });
+    passes(EvidenceDraftItemSchema, { source: 'OPENFDA_FAERS', title: '事件', excerpt: '频次', sourceReference: 'faers:1', limitation: FAERS_LIMITATION });
+    passes(SourceEvidenceRequestSchema, { ingredient: 'acetaminophen', authorized: true, includeLactation: false });
+    rejects(SourceEvidenceRequestSchema, { ingredient: 'acetaminophen', authorized: false });
+    rejects(SourceEvidenceRequestSchema, { ingredient: 'acetaminophen', authorized: true, profileId: 'member-1' });
+    passes(SourceEvidenceResultSchema, {
+      query: 'acetaminophen',
+      evidence: [{ source: 'RXNORM', title: 'RxNorm', excerpt: '161', sourceReference: 'rxnorm:161' }],
+      sourceStatuses: [{ source: 'RXNORM', status: 'OK' }],
+      warnings: [],
+    });
   });
-  it('不允许把未知或红项汇总成绿灯', () => {
+  it('不允许把未知或红项汇总成绿灯，并校验版本信息', () => {
     passes(ConflictReportSchema, report);
+    passes(ConflictReportSchema, { ...report, versions: { ruleVersion: '2026.12-m1b', databaseVersion: 'db-v2-test', databaseBuiltAt: now } });
+    rejects(ConflictReportSchema, { ...report, versions: { ruleVersion: '', databaseVersion: 'db-v2-test' } });
     rejects(ConflictReportSchema, { ...report, overallRisk: 'LOW_SAFE' });
     rejects(ConflictReportSchema, { ...report, overallRisk: 'LOW_SAFE', findings: [] });
     const high = { ...finding, assessment: { level: 'HIGH', reason: '示例红灯', evidenceIds: ['E1'] } };
@@ -112,11 +131,30 @@ describe('证据、冲突和药箱体检', () => {
     const cell = { itemIds: ['item-1', 'item-2'], assessment: unknown };
     const audit = { ...analysis, itemIds: ['item-1', 'item-2'], riskMatrix: [cell] };
     passes(CabinetAuditReportSchema, audit);
+    rejects(CabinetAuditReportSchema, { ...audit, riskMatrix: [] });
+    passes(CabinetAuditResultSchema, { ...audit, warnings: ['覆盖范围有限'], versions: { ruleVersion: '2026.12-m1b', databaseVersion: 'db-v2-test' } });
+    passes(CabinetAuditRequestSchema, { profileId, profile, cabinet: [{ ...confirmed, profileId, id: 'item-1' }], calculatedAt: now });
+    rejects(CabinetAuditRequestSchema, { profileId, cabinet: [{ ...confirmed, profileId: 'other', id: 'item-1' }] });
     rejects(CabinetAuditReportSchema, { ...audit, riskMatrix: [{ ...cell, itemIds: ['item-1', 'item-1'] }] });
     rejects(CabinetAuditReportSchema, { ...audit, riskMatrix: [cell, { ...cell, itemIds: ['item-2', 'item-1'] }] });
     rejects(CabinetAuditReportSchema, { ...audit, riskMatrix: [{ ...cell, itemIds: ['item-1', 'missing'] }] });
     rejects(CabinetAuditReportSchema, { ...audit, riskMatrix: [{ ...cell, assessment: { ...green, evidenceIds: ['E9'] } }] });
     rejects(QuickCheckResultSchema, { ...analysis, candidateId: 'item-2', candidate: confirmed, report: { ...report, findings: [{ ...finding, assessment: { ...unknown, evidenceIds: ['E9'] } }] } });
+    passes(SpacingRecommendationSchema, {
+      findingId: 'pair-1', evidenceId: 'E1', subject: '左甲状腺素 + 碳酸钙', itemIds: ['item-1', 'item-2'],
+      minimumGapHours: 4, morningNote: '早餐前 30–60 分钟空腹', otherMedicationNote: '至少间隔 4 小时',
+    });
+    rejects(SpacingRecommendationSchema, {
+      findingId: 'pair-1', evidenceId: 'E1', subject: '无时长', itemIds: ['item-1'],
+      minimumGapHours: 0, morningNote: 'a', otherMedicationNote: 'b',
+    });
+    passes(HandoffCardInputSchema, { profile, cabinet: [{ ...confirmed, profileId, id: 'item-1' }], analysis, warnings: [], generatedAt: now });
+    rejects(HandoffCardInputSchema, { profile, cabinet: [{ ...confirmed, profileId: 'other', id: 'item-1' }], analysis: null });
+    passes(HandoffCardSnapshotSchema, {
+      title: '就医沟通一页纸', generatedAt: now, calculatedAt: now, versions: null, overallRisk: 'UNKNOWN',
+      profileFields: [{ label: '成员', value: '家人' }], medications: [], medicationsOmitted: false,
+      risks: [], unknownGaps: [], warnings: [], excludedFields: [], disclaimers: ['仅供沟通'],
+    });
   });
 });
 
@@ -156,5 +194,15 @@ describe('六步流程与告警', () => {
     passes(FsmStateSchema, complete);
     rejects(FsmStateSchema, { ...complete, profileId: 'another-member' });
     rejects(FsmStateSchema, { ...complete, claims: [{ text: '示例说明', evidenceIds: ['E9'] }] });
+    passes(DemoScenarioIdSchema, 'cold-overlap');
+    rejects(DemoScenarioIdSchema, 'unknown-scenario');
+    passes(DemoScenarioResultSchema, {
+      scenarioId: 'cold-overlap', title: '演示', eyebrow: '红灯', syntheticDemo: true,
+      profile, cabinet: [], input: '测试', replayText: '演示说明', state: complete,
+    });
+    rejects(DemoScenarioResultSchema, {
+      scenarioId: 'cold-overlap', title: '演示', eyebrow: '红灯', syntheticDemo: false,
+      profile, cabinet: [], input: '测试', replayText: '演示说明', state: complete,
+    });
   });
 });

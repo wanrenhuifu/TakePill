@@ -78,8 +78,18 @@ export interface LegacyMigrationResult {
   readonly migrated: readonly string[];
 }
 
-/** Runs the one-time import for both local and demo-proposal databases. Safe to call on every start. */
-export async function migrateLegacyStorage(): Promise<LegacyMigrationResult> {
+/** The optional tab preference used to restore a demo on reload. */
+export function readDemoSessionId(): string | null {
+  try {
+    return sessionStorage.getItem('takepill-action-demo');
+  } catch {
+    // Browsers that block session storage cannot restore a previous demo.
+    return null;
+  }
+}
+
+/** On a restored demo, defer even probing the family database until formal startup. */
+export async function migrateLegacyStorage(scope: 'all' | 'demo' = 'all'): Promise<LegacyMigrationResult> {
   const migrated: string[] = [];
   const targets = [
     [LEGACY_LOCAL_DB_NAME, localDb],
@@ -87,6 +97,7 @@ export async function migrateLegacyStorage(): Promise<LegacyMigrationResult> {
   ] as const;
 
   for (const [name, target] of targets) {
+    if (scope === 'demo' && name !== LEGACY_DEMO_DB_NAME) continue;
     if (!(await Dexie.exists(name))) continue;
     const legacy = new TakePillDb(name);
     try {

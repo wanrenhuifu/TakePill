@@ -1,8 +1,19 @@
-import { ConflictReportSchema, EvidencePackSchema, RiskAssessmentSchema, RiskLevelSchema } from '@takepill/shared';
+import {
+  CabinetAuditRequestSchema,
+  CabinetAuditResultSchema,
+  ConflictReportSchema,
+  EvidencePackSchema,
+  RiskAssessmentSchema,
+  RiskLevelSchema,
+  type CabinetAuditRequest,
+  type CabinetAuditResult,
+} from '@takepill/shared';
 import type { CabinetItem, ConflictReport, DatabaseInteraction, DatabaseReader, EvidencePack, FamilyProfile } from '../types';
-import { calculateDailyDoses, type DailyDoseCalculation } from './dose';
+import { calculateDailyDoses, DOSE_RULE_VERSION, type DailyDoseCalculation } from './dose';
 import { ingredientKey, normalizeName } from './normalize';
-import { evaluateProfileRules } from './profile-rules';
+import { evaluateProfileRules, FOOD_COVERAGE_WARNING } from './profile-rules';
+
+export const RULE_VERSION = DOSE_RULE_VERSION;
 
 export interface EngineResult {
   readonly report: ConflictReport;
@@ -69,10 +80,20 @@ function sharedDoseIssue(
   return undefined;
 }
 
+// Bound synchronous pair expansion; never return a partial matrix as a complete audit.
+export function exceedsAuditBudget(items: readonly CabinetItem[]): boolean {
+  const active = items.filter(item => item.status !== 'STOPPED');
+  return active.length > 50 || active.reduce((n, item) => n + item.ingredients.length, 0) > 100;
+}
+
 export function analyzeCabinet(profileId: string, items: readonly CabinetItem[], db: DatabaseReader, calculatedAt = new Date().toISOString(), profile?: FamilyProfile): EngineResult {
+  if (items.some(item => item.profileId !== profileId) || (profile && profile.id !== profileId)) throw new Error('成员档案与药箱成员不一致');
+  if (new Set(items.map(item => item.id)).size !== items.length) throw new Error('药箱条目编号重复');
+  items = items.filter(item => item.status !== 'STOPPED');
+  if (exceedsAuditBudget(items)) throw new Error('超过本地单次核对上限（50 条药品或 100 项成分），未生成完整报告，请咨询药师。');
   const evidence = createEvidenceBuilder();
   const findings: ConflictReport['findings'] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = items.length ? [FOOD_COVERAGE_WARNING] : [];
   const mappedByIngredient = new Map<string, ReturnType<DatabaseReader['findDrugsByName']>>();
 
   for (const item of items) {
@@ -83,8 +104,8 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
     for (const ingredient of item.ingredients) {
       const key = ingredientKey(ingredient);
       if (!key || mappedByIngredient.has(key)) continue;
-      const names = [ingredient.inn, ingredient.labelName].filter((value): value is string => Boolean(value));
-      const matches = names.flatMap((name) => db.findDrugsByName(name));
+      const names = key.startsWith('rxcui:') ? [] : [...new Set([key, ingredient.inn, ingredient.labelName].filter((value): value is string => Boolean(value)))];
+      const matches = [...new Map(names.flatMap(name => db.findDrugsByName(name)).map(row => [row.id, row])).values()];
       mappedByIngredient.set(key, matches);
       if (matches.length === 0) {
         const evidenceId = evidence.add('成分未在本地库中映射', `未找到 ${ingredient.inn ?? ingredient.labelName ?? ingredient.rxcui ?? '未知成分'} 的结构化药库记录`, 'LOCAL_RULE');
@@ -94,11 +115,11 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
     }
   }
 
-  // Dose accumulation is computed before pair assessment so a pair that shares an
-  // over-limit ingredient cannot be reported as LOW_SAFE just because no DDI row exists.
-  const dailyDoseSummaries = calculateDailyDoses(items);
+  // Pair assessment uses the cabinet-wide dose totals to flag shared ingredients.
+  const dailyDoseSummaries = calculateDailyDoses(items, profile);
   const doseByIngredient = new Map(dailyDoseSummaries.map((summary) => [normalizeName(summary.ingredient), summary]));
 
+  const pairCache = new Map<string, readonly DatabaseInteraction[]>();
   const itemPairs = items.flatMap((a, index) => items.slice(index + 1).map((b) => [a, b] as const));
   for (const [a, b] of itemPairs) {
     const interactions: DatabaseInteraction[] = [];
@@ -106,7 +127,12 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
       for (const ingredientB of b.ingredients) {
         const rowsA = mappedByIngredient.get(ingredientKey(ingredientA)) ?? [];
         const rowsB = mappedByIngredient.get(ingredientKey(ingredientB)) ?? [];
-        for (const drugA of rowsA) for (const drugB of rowsB) interactions.push(...db.findInteractions(drugA.id, drugB.id));
+        for (const drugA of rowsA) for (const drugB of rowsB) {
+          const key = [drugA.id, drugB.id].sort((x, y) => x - y).join(':');
+          const rows = pairCache.get(key) ?? db.findInteractions(drugA.id, drugB.id);
+          pairCache.set(key, rows);
+          interactions.push(...rows);
+        }
       }
     }
     const interaction = highestInteraction(interactions);
@@ -134,8 +160,9 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
       const evidenceId = evidence.add('日剂量阈值不足', '成分已映射且未见相互作用记录，但至少一项成分缺少可核对的日剂量安全阈值', 'LOCAL_RULE');
       assessment = RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'INSUFFICIENT_EVIDENCE', reason: '缺少日剂量安全阈值，不能把“无相互作用记录”当作安全结论', evidenceIds: [evidenceId] });
     } else {
-      const evidenceId = evidence.add('本地库未发现相互作用', '双方已映射成分在本地相互作用表中没有记录', 'LOCAL_RULE');
-      assessment = RiskAssessmentSchema.parse({ level: 'LOW_SAFE', basis: 'EXPLICIT_NO_CONFLICT_AND_WITHIN_LIMIT', reason: '本地结构化库未发现相互作用', evidenceIds: [evidenceId] });
+      // An empty lookup is not evidence that the combination has no interaction.
+      const evidenceId = evidence.add('本地库缺少相互作用记录', '双方已映射成分在本地相互作用表中没有记录；这不等于确认没有相互作用。', 'LOCAL_RULE');
+      assessment = RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'INSUFFICIENT_EVIDENCE', reason: '缺少能确认没有相互作用的证据，不能判断为安全', evidenceIds: [evidenceId] });
     }
     const thyroidCalciumPair = (isMappedName(a, 'levothyroxine', 'DDInter1064') && isMappedName(b, 'calcium carbonate', 'DDInter271')) || (isMappedName(b, 'levothyroxine', 'DDInter1064') && isMappedName(a, 'calcium carbonate', 'DDInter271'));
     const thyroidCalcium = thyroidCalciumPair && assessment.level === 'MODERATE' && interactions.some(row => row.source === 'DDINTER' && row.severity === 'MODERATE');
@@ -145,21 +172,35 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
       assessment = { ...assessment, evidenceIds: [...assessment.evidenceIds, evidenceId] };
       spacing = { evidenceId, minimumGapHours: 4, morningNote: '若处方安排在早晨服用左甲状腺素，说明书参考为空腹、早餐前 30–60 分钟。', otherMedicationNote: '碳酸钙与左甲状腺素前后至少间隔 4 小时；实际时段请结合处方频次与药师核对。' };
     }
-    findings.push({ id: `pair-${a.id}-${b.id}`, kind: statinPair ? 'DRUG_SUPPLEMENT' : 'DRUG_DRUG', itemIds: [a.id, b.id], subject: `${a.productName ?? a.id} + ${b.productName ?? b.id}`, assessment, ...(spacing ? { spacing } : {}) });
+    findings.push({ id: `pair-${a.id}-${b.id}`, kind: statinPair || a.category === 'SUPPLEMENT' || b.category === 'SUPPLEMENT' ? 'DRUG_SUPPLEMENT' : 'DRUG_DRUG', itemIds: [a.id, b.id], subject: `${a.productName ?? a.id} + ${b.productName ?? b.id}`, assessment, ...(spacing ? { spacing } : {}) });
   }
 
   if (profile) {
-    if (profile.id !== profileId) throw new Error('成员档案与药箱成员不一致');
     findings.push(...evaluateProfileRules(profile, items, (title, excerpt, reference) => evidence.add(title, excerpt, 'LOCAL_RULE', reference)));
   }
 
   const dailyDoses = dailyDoseSummaries.map((summary) => {
     if (summary.status === 'UNKNOWN') {
-      const evidenceId = evidence.add('日剂量无法完成核算', summary.reason ?? '缺少该成分的剂量安全上限或可换算单位', 'LOCAL_RULE');
+      const detail = summary.populationNote ? `${summary.reason ?? '缺少该成分的剂量安全上限或可换算单位'}（${summary.populationNote}；规则 ${RULE_VERSION}）` : (summary.reason ?? '缺少该成分的剂量安全上限或可换算单位');
+      const evidenceId = evidence.add('日剂量无法完成核算', detail, 'LOCAL_RULE', `LOCAL_RULE:DOSE_${RULE_VERSION}`);
+      if (summary.exceedsAdultMax) {
+        findings.push({
+          id: `dose-adult-max-${summary.ingredient}`,
+          kind: 'DUPLICATE_INGREDIENT',
+          itemIds: summary.contributions.map(({ itemId }) => itemId),
+          subject: `${summary.ingredient} 超过成人日剂量上限`,
+          assessment: RiskAssessmentSchema.parse({ level: 'HIGH', reason: '已知部分已超过一般成人参考值 4000 mg/日，个人适用上限仍未核实，请立即向医生或药师核对', evidenceIds: [evidenceId] }),
+        });
+      }
       return { ingredient: summary.ingredient, contributions: summary.contributions, status: 'UNKNOWN' as const, total: null, limit: summary.limit, reason: summary.reason ?? '日剂量证据不足', evidenceIds: [evidenceId] };
     }
     if (!summary.total || !summary.limit) throw new Error('日剂量结果缺少 total 或 limit');
-    const evidenceId = evidence.add('日剂量规则', `${summary.ingredient} 日累计 ${summary.total.amount}${summary.total.unit}，上限 ${summary.limit.amount}${summary.limit.unit}`, 'LOCAL_RULE');
+    const evidenceId = evidence.add(
+      '日剂量规则',
+      `${summary.ingredient} 日累计 ${summary.total.amount}${summary.total.unit}，上限 ${summary.limit.amount}${summary.limit.unit}${summary.populationNote ? ` · ${summary.populationNote}` : ''}（规则 ${RULE_VERSION}）`,
+      'LOCAL_RULE',
+      `LOCAL_RULE:DOSE_${RULE_VERSION}`,
+    );
     if (summary.status === 'ABOVE_LIMIT') {
       findings.push({ id: `dose-${summary.ingredient}`, kind: 'DUPLICATE_INGREDIENT', itemIds: summary.contributions.map(({ itemId }) => itemId), subject: `${summary.ingredient} 日累计超限`, assessment: RiskAssessmentSchema.parse({ level: 'HIGH', reason: '同成分日累计超过内置成人安全上限', evidenceIds: [evidenceId] }) });
     }
@@ -170,10 +211,51 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
     const evidenceId = evidence.add('药箱检查结果', '没有可生成的成分或配对证据', 'LOCAL_RULE');
     findings.push({ id: 'empty-analysis', kind: 'COVERAGE_GAP', itemIds: items.map(({ id }) => id), subject: '分析信息不完整', assessment: RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'INCOMPLETE_INPUT', reason: '缺少可用于判定的剂量或相互作用信息', evidenceIds: [evidenceId] }) });
   }
+  const dbMeta = db.getMetadata?.() ?? null;
+  const versions = {
+    ruleVersion: RULE_VERSION,
+    databaseVersion: dbMeta?.databaseVersion ?? 'unversioned-db',
+    ...(dbMeta?.builtAt ? { databaseBuiltAt: dbMeta.builtAt } : {}),
+  };
   const overallRisk = findings.reduce((level, finding) => riskRank(finding.assessment.level) > riskRank(level) ? finding.assessment.level : level, 'LOW_SAFE');
   const finalRisk = overallRisk === 'LOW_SAFE' && (findings.length === 0 || dailyDoses.some(({ status }) => status === 'UNKNOWN')) ? 'UNKNOWN' : overallRisk;
   const report = ConflictReportSchema.parse({
-    profileId, calculatedAt, overallRisk: RiskLevelSchema.parse(finalRisk), findings, dailyDoses,
+    profileId, calculatedAt, overallRisk: RiskLevelSchema.parse(finalRisk), findings, dailyDoses, versions,
   });
   return { report, evidence: evidence.pack(), warnings };
+}
+
+export function analyzeCabinetAudit(rawRequest: CabinetAuditRequest, db: DatabaseReader): CabinetAuditResult {
+  const request = CabinetAuditRequestSchema.parse(rawRequest);
+  request.cabinet = request.cabinet.filter(item => item.status !== 'STOPPED');
+  const { report, evidence, warnings } = analyzeCabinet(
+    request.profileId,
+    request.cabinet,
+    db,
+    request.calculatedAt,
+    request.profile,
+  );
+  const pairMap = new Map<string, ConflictReport['findings'][number]['assessment']>();
+  for (const finding of report.findings) {
+    if (finding.id.startsWith('pair-') && finding.itemIds.length === 2) {
+      const [left, right] = finding.itemIds;
+      pairMap.set(JSON.stringify([left, right].sort()), finding.assessment);
+    }
+  }
+  const itemIds = request.cabinet.map((item) => item.id);
+  const riskMatrix = request.cabinet.flatMap((left, index) =>
+    request.cabinet.slice(index + 1).map((right) => {
+      const assessment = pairMap.get(JSON.stringify([left.id, right.id].sort()));
+      if (!assessment) throw new Error(`缺少配对 ${left.id} + ${right.id} 的矩阵评估`);
+      return { itemIds: [left.id, right.id] as [string, string], assessment };
+    }),
+  );
+  return CabinetAuditResultSchema.parse({
+    report,
+    evidence,
+    itemIds,
+    riskMatrix,
+    warnings: [...warnings],
+    versions: report.versions!,
+  });
 }

@@ -15,10 +15,14 @@ export function startCase(test: EvalCase, now: string, readDb: () => DatabaseRea
   const runId = `eval-${test.id}`;
   const machine = new MedicationSafetyMachine({
     runId, profileId,
+    // The dose benchmark describes a synthetic adult, never an implicit patient default.
+    profile: { id: profileId, displayName: '虚构成人评测', ageGroup: 'ADULT', sex: 'UNKNOWN', pregnancy: 'NO', breastfeeding: 'NO',
+      liverFunction: 'NORMAL', kidneyFunction: 'NORMAL', allergies: { status: 'NONE_REPORTED' }, chronicConditions: { status: 'NONE_REPORTED' } },
     // The provider is invoked only on a real lookup; blocked/awaiting states never reach it.
     db: {
       findDrugsByName: name => readDb().findDrugsByName(name),
       findInteractions: (a, b) => readDb().findInteractions(a, b),
+      getMetadata: () => readDb().getMetadata?.() ?? null,
       close: () => { /* Owned by the runner. */ },
     },
     cabinet: items.slice(0, -1).map((spec, index) => toCabinetItem(test.id, profileId, spec, index, now)),

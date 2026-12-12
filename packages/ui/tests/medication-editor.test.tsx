@@ -32,6 +32,24 @@ describe('MedicationEditor confirmation fields', () => {
     expect(ExtractionDraftSchema.safeParse(expected).success).toBe(true);
   });
 
+  it('keeps trimmed details separate from the strict draft and omits cleared fields', () => {
+    const fields = { ...emptyFields, productName: '示例片' };
+    const result = validateMedicationFields(fields, { specification: ' 10 mg/片 ', route: ' 口服 ' });
+    if ('errors' in result) throw new Error('Expected valid medication fields');
+    expect(ExtractionDraftSchema.safeParse(result.draft).success).toBe(true);
+    expect(result.details).toStrictEqual({ specification: '10 mg/片', route: '口服' });
+    expect(validateMedicationFields(fields, { specification: '  ', route: ' 外用 ' }))
+      .toStrictEqual({ draft: result.draft, details: { route: '外用' } });
+    expect(validateMedicationFields(fields, { specification: '  ', route: '\t' }))
+      .toStrictEqual({ draft: result.draft });
+  });
+
+  it('flags details beyond the confirmed record limits', () => {
+    expect(validateMedicationFields({ ...emptyFields, productName: '示例片' }, {
+      specification: '甲'.repeat(501), route: '乙'.repeat(101),
+    })).toMatchObject({ errors: { specification: expect.any(String), route: expect.any(String) } });
+  });
+
   it('passes real gaps downstream rather than treating them as zero or as known', () => {
     const fields = { ...emptyFields, chineseGenericName: '待查药品', ingredients: [{ ...emptyRow, labelName: '待查成分' }] };
     const expected = {
@@ -70,9 +88,11 @@ describe('MedicationEditor confirmation fields', () => {
         productName: '示例片', chineseGenericName: null, category: 'MEDICATION',
         frequency: { kind: 'AS_NEEDED', maxDosesPerDay: null }, contraindicationExcerpts: [],
         ingredients: [{ labelName: '示例成分', inn: null, rxcui: null, dosePerIntake: { amount: 2, unit: 'tablet' } }],
-      }} onConfirm={confirm} label="确认并检查" />,
+      }} details={{ specification: '10 mg/片', route: '口服' }} onConfirm={confirm} label="确认并检查" />,
     );
     expect(markup).toContain('<form ');
+    expect(markup).toMatch(/<label for="([^"]+-specification)">规格（可留空）<\/label><input id="\1" value="10 mg\/片"/);
+    expect(markup).toMatch(/<label for="([^"]+-route)">给药途径（可留空）<\/label><input id="\1" value="口服"/);
     expect(markup).toContain('每日最多服用次数（可留空）');
     expect(markup).toContain('标签上的成分名');
     expect(markup).toContain('value="tablet" selected');

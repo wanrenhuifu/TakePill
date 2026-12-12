@@ -1,3 +1,4 @@
+import { analyzeCabinetAudit, type DatabaseReader } from '@takepill/core/browser';
 import {
   ActionProposalBatchSchema, CabinetItemSchema, CalendarScheduleSchema, EntityIdSchema, FamilyProfileSchema, TimestampSchema,
   type ActionProposal, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type FamilyProfile,
@@ -185,7 +186,39 @@ function applyItemEdit(item: CabinetItem, edit: Extract<ItemEdit, { type: 'updat
   return CabinetItemSchema.parse({ ...item, ingredients, frequency });
 }
 
-export async function executeProposal(record: ProposalRecord, editedBatch: ActionProposalBatch): Promise<ProposalExecutionResult> {
+function checkSchedule(profile: FamilyProfile, cabinet: CabinetItem[], schedule: CalendarSchedule, reader?: DatabaseReader | null) {
+  if (!reader || profile.ageGroup === 'UNKNOWN' || profile.allergies.status === 'UNKNOWN' || profile.chronicConditions.status === 'UNKNOWN' ||
+      [profile.liverFunction, profile.kidneyFunction, profile.pregnancy, profile.breastfeeding].includes('UNKNOWN')) {
+    throw new Error('药库或成员资料不完整，不能生成日程。取消勾选日历后可单独记录用药。');
+  }
+  const matches = cabinet.filter(item => item.status === 'ACTIVE' && [item.productName, item.chineseGenericName].includes(schedule.medication));
+  const target = matches.length === 1 ? matches[0] : undefined;
+  if (!target || target.frequency.kind !== 'DAILY' || target.frequency.dosesPerDay !== schedule.times.length ||
+      target.usageNote !== schedule.doseNote || schedule.notes !== null) throw new Error('日程与已核对的在用药、频次或用量备注不一致，请重新核对。');
+  const { report } = analyzeCabinetAudit({ profileId: profile.id, profile, cabinet }, reader);
+  if (report.overallRisk !== 'LOW_SAFE' || !report.dailyDoses.length || report.dailyDoses.some(d => d.status !== 'WITHIN_LIMIT')) {
+    throw new Error('尚未获得足够证据支持日程，请向医生或药师核对。取消勾选日历后仍可单独记录。');
+  }
+}
+
+export async function recheckSchedules(record: ProposalRecord, reader: DatabaseReader | null): Promise<CalendarSchedule[]> {
+  if (record.scope !== 'formal' || !record.ownerId) throw new Error('无法核对日程所属成员。');
+  const db = database(record.scope);
+  const ownerId = record.ownerId;
+  return db.transaction('r', db.actionProposals, db.profiles, db.cabinetItems, async () => {
+    const stored = await requireProposal(db, record);
+    const member = await db.profiles.get(ownerId);
+    if (!member || stored.status !== 'executed' || !stored.schedules?.length || stored.receipt?.memberIds.length !== 1 || stored.receipt.memberIds[0] !== ownerId) throw new Error('请重新核对日程并确认。');
+    const cabinet = await readCabinet(db, ownerId);
+    return stored.schedules.map(raw => {
+      const schedule = CalendarScheduleSchema.parse(raw);
+      checkSchedule(member, cabinet, schedule, reader);
+      return schedule;
+    });
+  });
+}
+
+export async function executeProposal(record: ProposalRecord, editedBatch: ActionProposalBatch, reader?: DatabaseReader | null): Promise<ProposalExecutionResult> {
   const db = database(record.scope);
   return db.transaction('rw', db.actionProposals, db.profiles, db.cabinetItems, async () => {
     const stored = await requireProposal(db, record);
@@ -226,7 +259,9 @@ export async function executeProposal(record: ProposalRecord, editedBatch: Actio
           member.profile = FamilyProfileSchema.parse({ ...member.profile, ...action.profile });
           break;
         case 'add_cabinet_item': {
-          const item = CabinetItemSchema.parse({ ...action.medication, id: `item-${crypto.randomUUID()}`, profileId: member.profile.id,
+          const item = CabinetItemSchema.parse({ ...action.medication,
+            source: action.source ?? 'UNKNOWN', specification: action.specification, route: action.route, confidence: action.confidence,
+            updatedAt: executedAt, id: `item-${crypto.randomUUID()}`, profileId: member.profile.id,
             ...(action.usageNote === null ? {} : { usageNote: action.usageNote }),
             confirmation: { cardId: `proposal-${batch.batchId}-${action.actionId}`, confirmedBy: 'USER', confirmedAt: executedAt } });
           if (member.items.has(item.id) || member.before.some(row => row.id === item.id)) throw new Error('药箱条目编号已被使用。');
@@ -248,6 +283,10 @@ export async function executeProposal(record: ProposalRecord, editedBatch: Actio
       }
     }
 
+    if (schedules.length) {
+      if (record.scope !== 'formal' || !owner || created.size) throw new Error('不能为演示或未独立核对的成员导出日程。请取消勾选日历后单独记录。');
+      for (const schedule of schedules) checkSchedule(owner.profile, [...owner.items.values()], schedule, reader);
+    }
     const staged = [...created.values(), ...(owner ? [owner] : [])];
     for (const member of staged) {
       if (member.create) await db.profiles.add(member.profile);

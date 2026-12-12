@@ -1,6 +1,6 @@
 import type { Database, SqlJsStatic } from 'sql.js';
 import type { StorageAdapter } from '@takepill/shared';
-import type { DatabaseDrug, DatabaseInteraction, DatabaseReader, DatabaseSeverity } from '../types';
+import type { DatabaseDrug, DatabaseInteraction, DatabaseMetadata, DatabaseReader, DatabaseSeverity } from '../types';
 
 export interface SqlJsLoader {
   (): Promise<SqlJsStatic>;
@@ -36,6 +36,27 @@ class SqlJsDatabaseReader implements DatabaseReader {
       drugAId: Number(row[0]), drugBId: Number(row[1]), severity: String(row[2]) as DatabaseSeverity,
       source: String(row[3]), relation: String(row[4]), sourceRecord: String(row[5]), evidenceText: row[6] === null ? null : String(row[6]),
     }));
+  }
+
+  public getMetadata(): DatabaseMetadata | null {
+    try {
+      const result = this.db.exec('SELECT key, value FROM metadata')[0];
+      if (!result) return null;
+      const map = new Map<string, string>(result.values.map((row) => [String(row[0]), String(row[1])]));
+      const schemaVersion = map.get('schema_version');
+      const databaseVersion = map.get('database_version');
+      if (!schemaVersion || !databaseVersion) return null;
+      const builtAt = map.get('built_at');
+      const cleaningScriptVersion = map.get('cleaning_script_version');
+      return {
+        schemaVersion,
+        databaseVersion,
+        ...(builtAt ? { builtAt } : {}),
+        ...(cleaningScriptVersion ? { cleaningScriptVersion } : {}),
+      };
+    } catch {
+      return null;
+    }
   }
 
   public close(): void { this.db.close(); }

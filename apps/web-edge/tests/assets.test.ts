@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { assertLocalDistribution, checkWebDatabase, copyAssets } from '../scripts/copy-assets';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createServer, preview } from 'vite';
@@ -11,6 +13,44 @@ const types = {
   '/assets/sql-wasm.js': 'text/javascript',
   '/manifest.webmanifest': 'application/manifest+json',
 };
+
+describe('local drug database distribution', () => {
+  it('rejects public, unknown and hosted distribution modes', () => {
+    expect(() => assertLocalDistribution({})).not.toThrow();
+    for (const env of [{ TAKEPILL_DISTRIBUTION: 'public' }, { TAKEPILL_DISTRIBUTION: 'typo' }, { CF_PAGES: '1' }, { VERCEL: '1' }]) {
+      expect(() => assertLocalDistribution(env)).toThrow('LOCAL_ONLY');
+    }
+  });
+
+  it('requires the manifest and preserves bad copies until explicitly quarantined', async () => {
+    const dir = await mkdtemp(resolve(tmpdir(), 'takepill-assets-'));
+    try {
+      const db = resolve(dir, 'takepill.db');
+      const dest = resolve(dir, 'assets');
+      const target = resolve(dest, 'takepill.db.gz');
+      const manifest = resolve(dir, 'takepill.manifest.json');
+      const core = resolve(root, '../../packages/core/assets');
+      await cp(resolve(core, 'takepill.db.gz'), `${db}.gz`);
+      await expect(copyAssets(dest, db)).rejects.toMatchObject({ code: 'ENOENT' });
+      await writeFile(manifest, '{"outputs":{"gz":{}}}');
+      await expect(copyAssets(dest, db)).rejects.toThrow();
+      await cp(resolve(core, 'takepill.manifest.json'), manifest);
+      await copyAssets(dest, db);
+      expect((await checkWebDatabase(target, true, db)).present).toBe(true);
+      await writeFile(target, 'bad');
+      await expect(copyAssets(dest, db)).rejects.toThrow('Web 端拷贝');
+      await expect(checkWebDatabase(target, true, db)).rejects.toThrow('Web 端拷贝');
+      expect(await readFile(target, 'utf8')).toBe('bad');
+      await rm(target);
+      await copyAssets(dest, db);
+      await writeFile(`${db}.gz`, 'corrupt');
+      await expect(copyAssets(dest, db)).rejects.toThrow();
+      expect((await readFile(target)).equals(await readFile(resolve(core, 'takepill.db.gz')))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('web-edge static assets', () => {
   it('ships only the gzip SQLite asset, never an uncompressed .db', async () => {

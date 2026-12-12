@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CabinetItemSchema, FAERS_LIMITATION } from '@takepill/shared';
+import { CabinetItemSchema, FAERS_LIMITATION, type CabinetAuditResult } from '@takepill/shared';
 import { CabinetAudit } from '../src/components/CabinetAudit';
+import { ProfilesWorkspace } from '../src/components/MemberSwitcher';
 import { QuickCheck } from '../src/components/QuickCheck';
 import { SafetyChat } from '../src/components/SafetyChat';
 import { Settings } from '../src/components/Settings';
@@ -49,6 +50,11 @@ describe('CabinetAudit', () => {
     expect(html).toMatch(/risk-unknown[^]*资料不足组合/);
     expect(html).not.toContain('risk-safe');
     expect(html).not.toContain('讨论此结果');
+    expect(html).toContain('<summary>证据详情（3 条）</summary>');
+    expect(html).toContain('[E2] 不良事件参考 · OPENFDA_FAERS · source:2');
+    expect(html).toContain('原始证据摘录。');
+    expect(html).toContain(FAERS_LIMITATION);
+    expect(html).toContain('急症请联系当地急救服务');
   });
 
   it('renders a named discuss action for each finding only when wired by the parent', () => {
@@ -58,11 +64,44 @@ describe('CabinetAudit', () => {
     expect(html).toContain('aria-label="讨论此结果：红灯组合"');
     expect(discuss).not.toHaveBeenCalled();
   });
+
+  it('renders rule/database versions and risk matrix when receiving a CabinetAuditResult', () => {
+    const auditResult: CabinetAuditResult = {
+      report: {
+        ...analysis.report,
+        versions: { ruleVersion: '2026.12-m1b', databaseVersion: 'db-v2-test' },
+      },
+      evidence: analysis.evidence,
+      itemIds: ['a', 'b'],
+      riskMatrix: [
+        {
+          itemIds: ['a', 'b'],
+          assessment: { level: 'MODERATE', reason: '需监测或错开服药', evidenceIds: ['E1'] },
+        },
+      ],
+      warnings: [...analysis.warnings],
+      versions: { ruleVersion: '2026.12-m1b', databaseVersion: 'db-v2-test' },
+    };
+    const html = renderToStaticMarkup(
+      <CabinetAudit analysis={auditResult} onAdd={vi.fn()} itemNames={new Map([['a', '甲药'], ['b', '乙药']])} />,
+    );
+    expect(html).toContain('规则 2026.12-m1b');
+    expect(html).toContain('药库 db-v2-test');
+    expect(html).toContain('配对风险矩阵（共 1 组配对）');
+    expect(html).toContain('甲药 + 乙药');
+  });
 });
 
 describe('HandoffCard', () => {
   it('shows every ingredient, original evidence, sources and limitations without including unrelated evidence', () => {
-    const html = renderToStaticMarkup(<HandoffCard analysis={analysis} cabinet={[item]} />);
+    const withVersion: UiAnalysis = {
+      ...analysis,
+      report: {
+        ...analysis.report,
+        versions: { ruleVersion: '2026.12-m1b', databaseVersion: 'db-v2-test' },
+      },
+    };
+    const html = renderToStaticMarkup(<HandoffCard analysis={withVersion} cabinet={[item]} />);
     expect(html).toContain('第一成分（first）：每次 125 mg');
     expect(html).toContain('RxCUI 1234：每次 10 mcg');
     expect(html).toContain('第三成分：单次剂量未填写');
@@ -70,6 +109,9 @@ describe('HandoffCard', () => {
     expect(html).toContain('原始证据摘录。');
     expect(html).toContain('[E1] 来源说明 · DAILYMED · source:1');
     expect(html).toContain(FAERS_LIMITATION);
+    expect(html).toContain('未知项与数据缺口');
+    expect(html).toContain('导出前筛选分享字段');
+    expect(html).toContain('2026.12-m1b');
     expect(html).not.toContain('无关摘录');
     expect(html).toContain('下载 PNG');
     expect(html).not.toContain('role="dialog"');
@@ -84,7 +126,27 @@ describe('SpacingSchedule', () => {
     expect(renderToStaticMarkup(<SpacingSchedule analysis={null} />)).toContain('尚未生成药箱体检结果');
   });
 
-  it('renders only explicitly marked evidence linked to the matching yellow finding', () => {
+  it('derives spacing notes from structured spacing evidence or caller-verified references', () => {
+    const withStructuredSpacing: UiAnalysis = {
+      ...analysis,
+      report: {
+        ...analysis.report,
+        findings: [
+          {
+            id: 'moderate',
+            kind: 'DRUG_DRUG',
+            itemIds: ['a', 'b'],
+            subject: '左甲状腺素 + 钙剂',
+            assessment: { level: 'MODERATE', reason: '需错开至少 4 小时服用', evidenceIds: ['E1'] },
+            spacing: { minimumGapHours: 4, evidenceId: 'E1', morningNote: '至少间隔 4 小时', otherMedicationNote: '间隔 4 小时后服用钙剂' },
+          },
+        ],
+      },
+    };
+    const structuredHtml = renderToStaticMarkup(<SpacingSchedule analysis={withStructuredSpacing} />);
+    expect(structuredHtml).toContain('左甲状腺素 + 钙剂');
+    expect(structuredHtml).toContain('至少间隔 4 小时');
+
     const html = renderToStaticMarkup(<SpacingSchedule analysis={analysis} spacingNotes={[
       { findingId: 'moderate', evidenceId: 'E1' }, { findingId: 'moderate', evidenceId: 'E1' },
       { findingId: 'high', evidenceId: 'E2' }, { findingId: 'moderate', evidenceId: 'E3' },
@@ -126,6 +188,27 @@ describe('SafetyChat orchestration rendering', () => {
     expect(html).toContain('红灯组合');
     expect(html).toContain('操作提案已归档');
     expect(html).not.toContain('batch-1');
+  });
+
+  it('replays block and snapshot warnings, notices and evidence without enabling live actions', () => {
+    const message: ChatMessageRecord = {
+      profileId: 'member-1', role: 'assistant', content: '结果', createdAt: analysis.report.calculatedAt,
+      state: { runId: 'stored', profileId: 'member-1', status: 'COMPLETE', phase: 'POST_VALIDATION', analysis,
+        claims: [], disclaimers: ['本轮补充声明'], warnings: [
+          { phase: 'DETERMINISTIC_ANALYSIS', code: 'EXTERNAL_API_TIMEOUT', source: 'DailyMed', message: '查询超时' },
+        ] },
+      orchestration: [{ type: 'deterministic_result', status: 'COMPLETE', analysis, warnings: ['查询超时', 'MCP 未连接'] }],
+    };
+    const html = renderToStaticMarkup(<SafetyChat input="" setInput={vi.fn()} onSend={vi.fn()} onImage={vi.fn()} state={null}
+      messages={[message]} demo={false} busy={false} canUseImage={false} onExplain={vi.fn()} onClarify={vi.fn()} proposals={[]} heading="安全问答" summary="" hasSession />);
+    expect(html).toContain('DailyMed：查询超时');
+    expect(html.match(/查询超时/g)).toHaveLength(1);
+    expect(html).toContain('MCP 未连接');
+    expect(html).toContain('本轮补充声明');
+    expect(html).toContain('请勿据此自行开始、停用、减量或替换处方药');
+    expect(html).toContain('<summary>证据详情（3 条）</summary>');
+    expect(html).toContain(FAERS_LIMITATION);
+    expect(html).not.toContain('发送最少信息');
   });
 
   it('keeps legacy content records renderable', () => {
@@ -194,6 +277,15 @@ describe('Settings & vision capability rendering', () => {
     expect(html).toContain('Ollama (本机)');
     expect(html).toContain('测试连通性');
     expect(html).toContain('当前配置的模型地址都不在代理白名单内');
+    expect(html).toContain('远程 MCP（只读外部证据）');
+  });
+
+  it('renders local backup, restore and clear controls in ProfilesWorkspace', () => {
+    const html = renderToStaticMarkup(<ProfilesWorkspace demo={false} onExitDemo={vi.fn()} />);
+    expect(html).toContain('本机数据备份、恢复与清空');
+    expect(html).toContain('导出本机备份 JSON');
+    expect(html).toContain('从备份 JSON 恢复');
+    expect(html).toContain('清空本机所有档案与药箱');
   });
 
   it('displays explicit vision capability guidance in SafetyChat and QuickCheck when vision is unavailable', () => {

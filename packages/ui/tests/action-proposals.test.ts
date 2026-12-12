@@ -120,10 +120,12 @@ describe('action proposals', () => {
     await expect(executeProposal(record, missingDependency)).rejects.toThrow('建档');
     const edited = ActionProposalBatchSchema.parse({ ...record.batch,
       actions: [{ ...add, member: created, usageNote: '用户修改的备注' }, create, { ...remind, member: created }] });
-    const result = await executeProposal(record, edited);
+    await expect(executeProposal(record, edited)).rejects.toThrow('日程');
+    expect(local.profiles.rows.size).toBe(2);
+    const result = await executeProposal(record, { ...edited, actions: edited.actions.map(a => ({ ...a, selected: a.type !== 'export_ics_schedule' })) });
     const member = result.members[0]!;
-    expect(result).toMatchObject({ alreadyHandled: false, schedules: [schedule], record: {
-      status: 'executed', schedules: [schedule], receipt: { selectedActionIds: ['add', 'create', 'remind'], memberIds: [member.profile.id] },
+    expect(result).toMatchObject({ alreadyHandled: false, schedules: [], record: {
+      status: 'executed', schedules: [], receipt: { selectedActionIds: ['add', 'create'], memberIds: [member.profile.id] },
     } });
     expect(member).toMatchObject({ profile: { displayName: '新成员', ageGroup: 'UNKNOWN' }, before: [],
       after: [{ profileId: member.profile.id, usageNote: '用户修改的备注', confirmation: { confirmedBy: 'USER' } }] });
@@ -133,8 +135,11 @@ describe('action proposals', () => {
 
   it('serializes concurrent confirmations and does not return a fresh export on retry', async () => {
     const record = await saveProposal(proposal([add, remind]));
-    const [first, second] = await Promise.all([executeProposal(record, record.batch), executeProposal(record, record.batch)]);
-    expect(first).toMatchObject({ alreadyHandled: false, schedules: [schedule] });
+    await expect(executeProposal(record, record.batch)).rejects.toThrow('不能生成日程');
+    expect(local.cabinetItems.rows.size).toBe(1);
+    const facts = { ...record.batch, actions: record.batch.actions.map(a => ({ ...a, selected: a.type !== 'export_ics_schedule' })) };
+    const [first, second] = await Promise.all([executeProposal(record, facts), executeProposal(record, facts)]);
+    expect(first).toMatchObject({ alreadyHandled: false, schedules: [] });
     expect(second).toEqual({ record: first.record, members: [], schedules: [], alreadyHandled: true });
     expect(local.cabinetItems.rows.size).toBe(2);
     expect(await cancelProposal(record)).toEqual(first.record);
@@ -232,14 +237,15 @@ describe('action proposals', () => {
     expect(demo.profiles.rows.size).toBe(0);
     expect(demo.cabinetItems.rows.size).toBe(0);
     expect(await listProposals(alice.id, 'formal')).toEqual([]);
-    const result = await executeProposal(record, record.batch);
+    await expect(executeProposal(record, record.batch)).rejects.toThrow('演示');
+    const result = await executeProposal(record, { ...record.batch, actions: record.batch.actions.map(a => ({ ...a, selected: a.type !== 'export_ics_schedule' })) });
     expect(result.members[0]).toMatchObject({ profile: demoSeed.profile, before: [aliceItem] });
-    expect(result.schedules).toEqual([schedule]);
+    expect(result.schedules).toEqual([]);
     expect(demo.cabinetItems.rows.size).toBe(2);
     expect(local.cabinetItems.rows.size).toBe(1);
     expect(await local.profiles.get(alice.id)).toEqual(alice);
 
-    const next = proposal([remind], { scope: 'demo', demoSeed: { profile: alice, cabinet: [] } });
+    const next = proposal([add], { scope: 'demo', demoSeed: { profile: alice, cabinet: [] } });
     next.batch.batchId = 'next-demo';
     const saved = await saveProposal(next);
     const second = await executeProposal(saved, saved.batch);

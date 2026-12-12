@@ -13,14 +13,20 @@ import {
   type ExtractionDraft,
   type MedicationImage,
   type ModelSettings,
+  type SourceEvidenceAdapter,
 } from '@takepill/shared';
 import {
   BoundedOrchestrator,
+  CachedHttpJsonClient,
+  createCompositeSourceEvidenceAdapter,
+  createMcpSourceEvidenceAdapter,
+  createPublicSourceEvidenceAdapter,
   type BoundedOrchestrationOptions,
   type BoundedOrchestrationResult,
 } from '@takepill/core/browser';
 import type { ConnectionTestResult, TestProviderConnectionOptions } from '@takepill/core/factory';
 import { z } from 'zod';
+import { BrowserHttpAdapter } from './adapters/browser';
 import { repository } from './storage/repository';
 
 export { emptyModelSettings, type Explanation, type ModelSettings };
@@ -128,8 +134,10 @@ export interface BrowserModel {
   readonly hasReasoning: boolean;
   readonly hasVision: boolean;
   readonly hasOrchestration: boolean;
+  readonly hasMcpEndpoint: boolean;
   readonly visionDisabledReason?: string;
-  orchestrate?(options: BoundedOrchestrationOptions): Promise<BoundedOrchestrationResult>;
+  createEvidenceAdapter(): SourceEvidenceAdapter;
+  orchestrate?(options: Omit<BoundedOrchestrationOptions, 'model'> & { readonly model?: BoundedOrchestrationOptions['model'] }): Promise<BoundedOrchestrationResult>;
   extractMedication(image: MedicationImage): Promise<ExtractionDraft>;
   explain(analysis: AnalysisResult): Promise<Explanation>;
   proposeActions(text: string): Promise<ActionProposalBatch>;
@@ -152,13 +160,24 @@ export function createBrowserModel(config: ModelSettings): BrowserModel {
   const vision = validSlot(settings, 'vision');
   const hasReasoning = Boolean(main);
   const hasVision = Boolean(vision);
+  const hasMcpEndpoint = isValidDirectEndpoint(settings.mcpUrl);
   const visionDisabledReason = hasVision ? undefined : visionCapabilityReason();
 
   return {
     hasReasoning,
     hasVision,
     hasOrchestration: hasReasoning,
+    hasMcpEndpoint,
     ...(visionDisabledReason ? { visionDisabledReason } : {}),
+    createEvidenceAdapter() {
+      const adapters: SourceEvidenceAdapter[] = [
+        createPublicSourceEvidenceAdapter(new CachedHttpJsonClient(new BrowserHttpAdapter())),
+      ];
+      if (hasMcpEndpoint) {
+        adapters.push(createMcpSourceEvidenceAdapter({ endpoint: settings.mcpUrl }));
+      }
+      return createCompositeSourceEvidenceAdapter(adapters);
+    },
     async orchestrate(options) {
       if (!main) throw new Error('尚未配置主模型');
       const { createModelClient } = await import('@takepill/core/factory');

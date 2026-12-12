@@ -2,6 +2,7 @@ export * from './identity';
 export * from './medication';
 export * from './evidence';
 export * from './reports';
+export * from './backup';
 export * from './action-proposals';
 export * from './flow';
 export * from './adapters';

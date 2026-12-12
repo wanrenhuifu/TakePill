@@ -992,7 +992,7 @@
       ],
       "expectedLevel": "MODERATE",
       "expectedFinding": {
-        "kind": "DRUG_DRUG",
+        "kind": "DRUG_SUPPLEMENT",
         "level": "MODERATE",
         "sourceReference": "B:1382"
       },
@@ -1083,7 +1083,7 @@
       ],
       "expectedLevel": "MODERATE",
       "expectedFinding": {
-        "kind": "DRUG_DRUG",
+        "kind": "DRUG_SUPPLEMENT",
         "level": "MODERATE",
         "sourceReference": "B:6645"
       },
@@ -1180,7 +1180,7 @@
       ],
       "expectedLevel": "UNKNOWN",
       "expectedFinding": {
-        "kind": "DRUG_DRUG",
+        "kind": "DRUG_SUPPLEMENT",
         "level": "UNKNOWN",
         "basis": "INSUFFICIENT_EVIDENCE"
       },

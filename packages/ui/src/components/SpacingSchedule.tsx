@@ -1,3 +1,5 @@
+import { deriveSpacingRecommendations } from '@takepill/core/browser';
+import type { SpacingRecommendation } from '@takepill/shared';
 import type { UiAnalysis } from '../state/useAppStore';
 
 /** The caller must verify that this linked evidence explicitly gives a spacing instruction. */
@@ -12,6 +14,13 @@ interface SpacingScheduleProps {
 }
 
 export function SpacingSchedule({ analysis, spacingNotes = [] }: SpacingScheduleProps) {
+  const derivedByKey = new Map<string, SpacingRecommendation>();
+  if (analysis) {
+    for (const rec of deriveSpacingRecommendations(analysis.report)) {
+      derivedByKey.set(JSON.stringify([rec.findingId, rec.evidenceId]), rec);
+    }
+  }
+
   const notesByFinding = new Map<string, Set<string>>();
   for (const { findingId, evidenceId } of spacingNotes) {
     const ids = notesByFinding.get(findingId) ?? new Set<string>();
@@ -21,11 +30,16 @@ export function SpacingSchedule({ analysis, spacingNotes = [] }: SpacingSchedule
   const evidenceById = new Map(analysis?.evidence.items.map((item) => [item.id, item]));
   const notes = analysis?.report.findings.flatMap((finding) => {
     const selected = new Set(notesByFinding.get(finding.id));
-    if (finding.spacing) selected.add(finding.spacing.evidenceId);
     if (finding.assessment.level !== 'MODERATE') return [];
+    const recommendation = finding.spacing
+      ? derivedByKey.get(JSON.stringify([finding.id, finding.spacing.evidenceId]))
+      : undefined;
+    if (recommendation) selected.add(recommendation.evidenceId);
     return [...selected].flatMap((id) => {
       const evidence = evidenceById.get(id);
-      return evidence && finding.assessment.evidenceIds.includes(id) ? [{ finding, evidence }] : [];
+      return evidence && finding.assessment.evidenceIds.includes(id)
+        ? [{ finding, evidence, recommendation: recommendation?.evidenceId === id ? recommendation : undefined }]
+        : [];
     });
   }) ?? [];
 
@@ -45,17 +59,15 @@ export function SpacingSchedule({ analysis, spacingNotes = [] }: SpacingSchedule
       ) : (
         <>
           <ul className="handoff-risks">
-            {notes.map(({ finding, evidence }) => (
+            {notes.map(({ finding, evidence, recommendation }) => (
               <li key={JSON.stringify([finding.id, evidence.id])}>
                 <div>
                   <strong>{finding.subject}</strong>
-                  {finding.spacing && finding.spacing.evidenceId === evidence.id ? (
+                  {recommendation ? (
                     <ul className="timeline" aria-label="一天的错峰核对提示">
-                      <li><strong>早上：</strong>{finding.spacing.morningNote}</li>
-                      <li><strong>中午：</strong>如计划在午餐时服用碳酸钙，先核对是否已满足间隔。</li>
-                      <li><strong>晚上：</strong>如果处方另有服用时段，仍按间隔核对，不自动调到晚餐。</li>
-                      <li><strong>睡前：</strong>不新增睡前剂次；如处方安排在睡前，同样核对间隔。</li>
-                      <li><strong>间隔要求：</strong>{finding.spacing.otherMedicationNote}</li>
+                      <li><strong>最少间隔：</strong>至少间隔 {recommendation.minimumGapHours} 小时</li>
+                      <li><strong>空腹 / 早晨参考：</strong>{recommendation.morningNote}</li>
+                      <li><strong>间隔说明：</strong>{recommendation.otherMedicationNote}</li>
                     </ul>
                   ) : <p>{evidence.excerpt}</p>}
                   <p>[{evidence.id}] {evidence.title} · {evidence.source} · {evidence.sourceReference}</p>

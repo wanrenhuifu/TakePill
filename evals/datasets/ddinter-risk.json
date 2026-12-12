@@ -2,6 +2,6 @@
   "cases": [
     {"id":"major-conflict","description":"DDInter Major 级高危冲突","level":"Major","expectedRisk":"HIGH"},
     {"id":"moderate-spacing","description":"DDInter Moderate 级需错开服药","level":"Moderate","expectedRisk":"MODERATE","requiresSpacing":true},
-    {"id":"known-no-conflict","description":"库内已收录且无冲突","expectedRisk":"LOW_SAFE"}
+    {"id":"mapped-without-interaction-record","description":"成分已收录且日剂量可核对、未超限，但相互作用表无记录","expectedRisk":"UNKNOWN"}
   ]
 }

@@ -183,8 +183,8 @@ export const useAppStore = create<AppState>((set, get) => {
         const updated = profiles.some(({ id }) => id === validated.id)
           ? profiles.map((existing) => existing.id === validated.id ? validated : existing)
           : [...profiles, validated];
-        set(activeProfileId === validated.id ? { profiles: updated, analysis: null } : { profiles: updated });
-        if (activeProfileId === null) memberLoad = activate(validated.id);
+        set({ profiles: updated });
+        if (activeProfileId === null || activeProfileId === validated.id) memberLoad = activate(validated.id);
       });
       await memberLoad;
     },

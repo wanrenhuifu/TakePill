@@ -1,10 +1,13 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openDatabase, type DatabaseReader } from '@takepill/core/browser';
-import { BrowserStorageAdapter, Shell, migrateLegacyStorage } from '@takepill/ui';
+import { BrowserStorageAdapter, Shell, migrateLegacyStorage, readDemoSessionId } from '@takepill/ui';
 import type { SqlJsStatic } from 'sql.js';
 import '@fontsource-variable/geist';
 import './styles.css';
+
+declare const __PUBLIC_DATABASE_VERSION__: string | undefined;
+const publicVersion = typeof __PUBLIC_DATABASE_VERSION__ === 'string' ? __PUBLIC_DATABASE_VERSION__ : undefined;
 
 type DatabaseState =
   | { status: 'loading' }
@@ -52,10 +55,13 @@ function App({ storageWarning }: { storageWarning: string | null }) {
     let reader: DatabaseReader | undefined;
     void (async () => {
       try {
-        const opened = await openDatabase(new BrowserStorageAdapter(), loadSqlJs);
+        const opened = await openDatabase(new BrowserStorageAdapter(publicVersion ? `/assets/takepill.db.gz?v=${publicVersion}` : undefined), loadSqlJs);
         if (disposed) { opened.close(); return; }
         reader = opened;
         // Opening a SQLite file does not guarantee that the required schema can be read.
+        if (publicVersion && reader.getMetadata?.()?.databaseVersion !== publicVersion) {
+          throw new Error('药库与网页版本不符，请刷新后重试');
+        }
         reader.findDrugsByName('');
         reader.findInteractions(0, 0);
         setDatabase({ status: 'ready', db: reader });
@@ -90,7 +96,7 @@ function App({ storageWarning }: { storageWarning: string | null }) {
           <span>可以继续使用当前药箱；如需保留旧数据，请先不要清除浏览器站点数据，然后重试。</span>
         </div>
       )}
-      <Shell db={database.status === 'ready' ? database.db : null} />
+      <Shell publicDemo={Boolean(publicVersion)} db={database.status === 'ready' ? database.db : null} />
     </>
   );
 }
@@ -98,7 +104,7 @@ function App({ storageWarning }: { storageWarning: string | null }) {
 void (async () => {
   let storageWarning: string | null = null;
   try {
-    await migrateLegacyStorage();
+    await migrateLegacyStorage(readDemoSessionId() ? 'demo' : 'all');
   } catch (error) {
     storageWarning = error instanceof Error ? error.message : String(error);
   }

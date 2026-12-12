@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { analyzeCabinet, createConfirmationCard, inspectPreGuardrail, MedicationSafetyMachine, openDatabase, type DatabaseReader, type SqlJsLoader } from '@takepill/core/browser';
-import { asConfirmed, demoScenarios } from '../src/demo/scenarios';
+import { DEMO_PROFILE, asConfirmed, demoScenarios } from '../src/demo/scenarios';
 
 const profileId = 'demo-member';
 const now = '2026-11-24T00:00:00Z';
@@ -45,12 +45,12 @@ describe('Demo Mode scenarios', () => {
     expect(seed.map(({ productName }) => productName)).toEqual(['999 感冒灵（模拟）']);
     expect(candidate.productName).toBe('泰诺（模拟）');
 
-    const { report } = analyzeCabinet(profileId, items, db, now);
+    const { report } = analyzeCabinet(profileId, items, db, now, DEMO_PROFILE);
     expect(report.overallRisk).toBe('HIGH');
     expect(report.dailyDoses).toContainEqual(expect.objectContaining({ status: 'ABOVE_LIMIT', total: { amount: 4500, unit: 'mg' } }));
 
     const { confirmation, ...draft } = asConfirmed(candidate);
-    const machine = new MedicationSafetyMachine({ runId: 'demo-cold-edit', profileId, db, cabinet: seed });
+    const machine = new MedicationSafetyMachine({ runId: 'demo-cold-edit', profileId, profile: DEMO_PROFILE, db, cabinet: seed });
     machine.preGuardrail(input);
     expect(machine.awaitConfirmation(createConfirmationCard(confirmation.cardId, 'MANUAL', draft)).status).toBe('AWAITING_CONFIRMATION');
     expect(() => machine.analyze()).toThrow();

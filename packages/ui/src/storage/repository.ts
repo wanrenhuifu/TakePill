@@ -1,5 +1,8 @@
-import { CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, FsmStateSchema, NonBlankTextSchema, TimestampSchema, type CabinetItem, type FamilyProfile } from '@takepill/shared';
-import { ChatOrchestrationSchema, GUEST_CHAT_OWNER, localDb, type ChatMessageRecord, type ConfigRecord } from './db';
+import {
+  CabinetItemSchema, EntityIdSchema, FamilyProfileSchema, FsmStateSchema, LocalWorkspaceBackupSchema, NonBlankTextSchema, TimestampSchema,
+  type CabinetItem, type FamilyProfile, type LocalWorkspaceBackup,
+} from '@takepill/shared';
+import { ChatOrchestrationSchema, demoProposalDb, GUEST_CHAT_OWNER, localDb, type ChatMessageRecord, type ConfigRecord } from './db';
 
 async function requireProfile(profileId: string): Promise<void> {
   if (!(await localDb.profiles.get(profileId))) throw new Error('找不到该成员档案。');
@@ -130,3 +133,63 @@ export const repository = {
     remove: (key: string) => localDb.appConfig.delete(key),
   },
 };
+
+export function listProfiles(): Promise<FamilyProfile[]> {
+  return repository.profiles.list();
+}
+
+export async function saveProfile(profile: FamilyProfile): Promise<void> {
+  await repository.profiles.save(profile);
+}
+
+export function removeProfile(profileId: string): Promise<void> {
+  return repository.profiles.remove(profileId);
+}
+
+export async function exportLocalBackup(exportedAt = new Date().toISOString()): Promise<LocalWorkspaceBackup> {
+  return localDb.transaction('r', localDb.profiles, localDb.cabinetItems, async () => {
+    const [profiles, cabinetItems] = await Promise.all([localDb.profiles.toArray(), localDb.cabinetItems.toArray()]);
+    return LocalWorkspaceBackupSchema.parse({ version: 1, exportedAt, profiles, cabinetItems });
+  });
+}
+
+export async function restoreLocalBackup(
+  raw: unknown,
+  mode: 'merge' | 'replace' = 'replace',
+): Promise<{ readonly profiles: number; readonly cabinetItems: number }> {
+  const backup = LocalWorkspaceBackupSchema.parse(raw);
+  await localDb.transaction('rw', [localDb.profiles, localDb.cabinetItems, localDb.chatMessages, localDb.chatSessions, localDb.actionProposals], async () => {
+    if (mode === 'replace') {
+      await Promise.all([
+        localDb.cabinetItems.clear(),
+        localDb.chatMessages.clear(),
+        localDb.chatSessions.clear(),
+        localDb.actionProposals.clear(),
+        localDb.profiles.clear(),
+      ]);
+    }
+    for (const profile of backup.profiles) await localDb.profiles.put(profile);
+    for (const item of backup.cabinetItems) await localDb.cabinetItems.put(item);
+  });
+  return { profiles: backup.profiles.length, cabinetItems: backup.cabinetItems.length };
+}
+
+export async function clearAllLocalData(options: { readonly includeSettings?: boolean } = {}): Promise<void> {
+  await localDb.transaction('rw', [localDb.profiles, localDb.cabinetItems, localDb.chatMessages, localDb.chatSessions, localDb.actionProposals, localDb.appConfig], async () => {
+    await Promise.all([
+      localDb.cabinetItems.clear(),
+      localDb.chatMessages.clear(),
+      localDb.chatSessions.clear(),
+      localDb.actionProposals.clear(),
+      localDb.profiles.clear(),
+      ...(options.includeSettings ? [localDb.appConfig.clear()] : []),
+    ]);
+  });
+  await demoProposalDb.transaction('rw', [demoProposalDb.profiles, demoProposalDb.cabinetItems, demoProposalDb.actionProposals], async () => {
+    await Promise.all([
+      demoProposalDb.cabinetItems.clear(),
+      demoProposalDb.actionProposals.clear(),
+      demoProposalDb.profiles.clear(),
+    ]);
+  });
+}

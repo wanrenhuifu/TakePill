@@ -1,6 +1,65 @@
 import { describe, expect, it } from 'vitest';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { assertGzBudget, GZIP_LEVEL, gzipDatabase, MAX_GZ_BYTES } from '../src/index';
+import {
+  assertGzBudget,
+  buildDatabase,
+  parseManifest,
+  sha256Hex,
+  validateDates,
+  DEFAULT_OUTPUT,
+  GZIP_LEVEL,
+  gzipDatabase,
+  manifestPathFor,
+  MAX_GZ_BYTES,
+  SCHEMA_VERSION,
+} from '../src/index';
+import { verifyDatabaseArtifacts } from '../src/verify';
+import { parseCsvRecords } from '../src/csv';
+
+describe('isolated build', () => {
+  it('validates dates, rejects empty or malformed input and tracks physical lines', () => {
+    const builtAt = '2026-01-01T00:00:00.000Z';
+    expect(() => validateDates(builtAt, [null, '2025-03-01'])).not.toThrow();
+    expect(() => validateDates(builtAt, ['2025-02-29'])).toThrow();
+    expect(() => validateDates(builtAt, ['2026-02-01'])).toThrow();
+    expect(() => validateDates('invalid', [])).toThrow();
+    for (const text of ['', 'name\n', 'other\nx', 'name\n"x']) {
+      expect(() => parseCsvRecords('sample', ['name'], text)).toThrow();
+    }
+    expect(parseCsvRecords('sample', ['name'], 'name\r\n"x\ny"\r\nz').map((r) => r.line)).toEqual([2, 4]);
+  });
+
+  it('validates v2, rejects tampering even after a checksum refresh and never replaces a prior build', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'takepill-isolated-'));
+    const dbPath = join(dir, 'takepill.db');
+    try {
+      const stats = await buildDatabase(dbPath);
+      const raw = await readFile(stats.manifestOutput, 'utf8');
+      const manifest = parseManifest(raw, dbPath);
+      expect(manifest.distribution).toBe('LOCAL_ONLY');
+      expect(manifest.sources.map((s) => s.publishedOrDownloadedAt)).toEqual([
+        process.env.TAKEPILL_DDINTER_DATE ?? null, process.env.TAKEPILL_IDISK_DATE ?? null,
+      ]);
+      expect(manifest.counts.skippedRecords.DUPLICATE_INTERACTIONS).toBeGreaterThan(0);
+      await expect(buildDatabase(dbPath)).rejects.toThrow('拒绝覆盖');
+      expect(await readFile(stats.manifestOutput, 'utf8')).toBe(raw);
+      expect(() => parseManifest(raw.replace('LOCAL_ONLY', 'PUBLIC'), dbPath)).toThrow('SHA-256');
+      const { manifestSha256, ...payload } = JSON.parse(raw);
+      expect(manifestSha256).toHaveLength(64);
+      payload.counts.severityCounts.MAJOR++;
+      payload.counts.severityCounts.MINOR--;
+      const changed = { ...payload, manifestSha256: sha256Hex(Buffer.from(JSON.stringify(payload))) };
+      await writeFile(stats.manifestOutput, JSON.stringify(changed));
+      await expect(verifyDatabaseArtifacts({ dbPath, webGzPath: join(dir, 'missing.gz') })).rejects.toThrow('分组计数');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
 
 const sample = new Uint8Array(64 * 1024);
 sample.set(new TextEncoder().encode('SQLite format 3\u0000'), 0);
@@ -31,5 +90,47 @@ describe('assertGzBudget', () => {
     expect(() => assertGzBudget(MAX_GZ_BYTES)).toThrow('超出');
     expect(() => assertGzBudget(MAX_GZ_BYTES + 1)).toThrow('超出');
     expect(() => assertGzBudget(MAX_GZ_BYTES - 1)).not.toThrow();
+  });
+});
+
+describe('verifyDatabaseArtifacts', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  const webGzPath = resolve(root, 'apps/web-edge/public/assets/takepill.db.gz');
+
+  it('verifies the built database, manifest, checksums, key mappings and web copy', async () => {
+    const summary = await verifyDatabaseArtifacts({ dbPath: DEFAULT_OUTPUT, webGzPath });
+    expect(summary.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(summary.databaseVersion).toMatch(/^db-v2-/);
+    expect(summary.drugs).toBeGreaterThan(1000);
+    expect(summary.interactions).toBeGreaterThan(1000);
+    expect(summary.gzBytes).toBeLessThan(MAX_GZ_BYTES);
+  });
+
+  it('rejects a tampered manifest checksum or web copy mismatch', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'takepill-db-verify-'));
+    try {
+      const dbCopy = join(tempDir, 'takepill.db');
+      const gzCopy = `${dbCopy}.gz`;
+      const manifestCopy = manifestPathFor(dbCopy);
+      const badWebGz = join(tempDir, 'web-takepill.db.gz');
+      await Promise.all([
+        cp(DEFAULT_OUTPUT, dbCopy),
+        cp(`${DEFAULT_OUTPUT}.gz`, gzCopy),
+        cp(manifestPathFor(DEFAULT_OUTPUT), manifestCopy),
+        writeFile(badWebGz, gzipSync(Buffer.from('corrupt'))),
+      ]);
+
+      await expect(verifyDatabaseArtifacts({ dbPath: dbCopy, webGzPath: badWebGz }))
+        .rejects.toThrow('Web 端拷贝');
+      await expect(verifyDatabaseArtifacts({ dbPath: dbCopy, webGzPath: badWebGz, requireWebCopy: true }))
+        .rejects.toThrow('Web 端拷贝');
+
+      const manifest = JSON.parse(await readFile(manifestCopy, 'utf8')) as { outputs: { db: { sha256: string } } };
+      manifest.outputs.db.sha256 = '0'.repeat(64);
+      await writeFile(manifestCopy, JSON.stringify(manifest), 'utf8');
+      await expect(verifyDatabaseArtifacts({ dbPath: dbCopy })).rejects.toThrow('SHA-256');
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

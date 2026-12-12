@@ -47,8 +47,13 @@ export const HumanConfirmationCardSchema = z.strictObject({
 });
 export type HumanConfirmationCard = z.infer<typeof HumanConfirmationCardSchema>;
 
+// Record metadata is not part of the strict model draft. Missing values remain unknown.
 const confirmedFields = {
   ...medicationFields,
+  source: z.enum(['MANUAL', 'IMAGE', 'UNKNOWN']).optional(),
+  specification: NonBlankTextSchema.max(500).optional(),
+  route: NonBlankTextSchema.max(100).optional(),
+  confidence: z.number().min(0).max(1).optional(),
   usageNote: NonBlankTextSchema.max(500).optional(),
   ingredients: z.array(ActiveIngredientSchema),
   confirmation: z.strictObject({
@@ -70,5 +75,17 @@ export const CabinetItemSchema = z.strictObject({
   ...confirmedFields,
   id: EntityIdSchema,
   profileId: EntityIdSchema,
-}).refine(hasMedicationIdentity, identityError);
+  status: z.enum(['ACTIVE', 'STOPPED', 'UNKNOWN']).optional(),
+  startedAt: TimestampSchema.optional(),
+  stoppedAt: TimestampSchema.optional(),
+  updatedAt: TimestampSchema.optional(),
+}).refine(hasMedicationIdentity, identityError).superRefine(({ status, startedAt, stoppedAt }, ctx) => {
+  if (!stoppedAt) return;
+  if (status !== 'STOPPED') {
+    ctx.addIssue({ code: 'custom', path: ['status'], message: '记录停止时间时需明确标记为已停用' });
+  }
+  if (startedAt && Date.parse(stoppedAt) < Date.parse(startedAt)) {
+    ctx.addIssue({ code: 'custom', path: ['stoppedAt'], message: '停止时间不能早于开始时间' });
+  }
+});
 export type CabinetItem = z.infer<typeof CabinetItemSchema>;

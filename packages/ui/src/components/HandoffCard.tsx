@@ -1,40 +1,9 @@
 import { useState } from 'react';
-import type { CabinetItem, FamilyProfile } from '@takepill/shared';
+import { buildHandoffSnapshot } from '@takepill/core/browser';
+import type { CabinetItem, FamilyProfile, HandoffShareFields } from '@takepill/shared';
 import { riskLabel, type UiAnalysis } from '../state/useAppStore';
 import { downloadHandoffPng, printHandoff, type HandoffDocument } from './handoffExport';
 import { RiskBadge } from './RiskBadge';
-
-const ageLabels: Record<FamilyProfile['ageGroup'], string> = {
-  INFANT: '婴儿', CHILD: '儿童', ADOLESCENT: '青少年', ADULT: '成人', OLDER_ADULT: '老年人', UNKNOWN: '未填写',
-};
-const sexLabels: Record<FamilyProfile['sex'], string> = {
-  FEMALE: '女', MALE: '男', INTERSEX: '其他', UNKNOWN: '未填写',
-};
-const statusLabels: Record<FamilyProfile['pregnancy'], string> = {
-  YES: '是', NO: '否', UNKNOWN: '未填写', NOT_APPLICABLE: '不适用',
-};
-const organLabels: Record<FamilyProfile['liverFunction'], string> = {
-  NORMAL: '正常', IMPAIRED: '异常', UNKNOWN: '未填写',
-};
-
-function historyLabel(history: FamilyProfile['allergies']): string {
-  if (history.status === 'UNKNOWN') return '未填写';
-  if (history.status === 'NONE_REPORTED') return '无已知';
-  return history.entries.join('、');
-}
-
-function frequencyLabel(frequency: CabinetItem['frequency']): string {
-  if (frequency.kind === 'DAILY') return `每日 ${frequency.dosesPerDay} 次`;
-  if (frequency.kind === 'AS_NEEDED') {
-    return frequency.maxDosesPerDay === null ? '按需（每日最多次数未填写）' : `按需（每日最多 ${frequency.maxDosesPerDay} 次）`;
-  }
-  return '频次未填写';
-}
-
-function ingredientLine({ labelName, inn, rxcui, dosePerIntake }: CabinetItem['ingredients'][number]): string {
-  const name = labelName && inn && labelName !== inn ? `${labelName}（${inn}）` : labelName ?? inn ?? `RxCUI ${rxcui}`;
-  return `${name}：${dosePerIntake ? `每次 ${dosePerIntake.amount} ${dosePerIntake.unit}` : '单次剂量未填写'}`;
-}
 
 interface HandoffCardProps {
   profile?: FamilyProfile;
@@ -42,64 +11,116 @@ interface HandoffCardProps {
   cabinet: readonly CabinetItem[];
 }
 
+const DEFAULT_SHARE_FIELDS: HandoffShareFields = {
+  includeAgeGroup: true,
+  includeSex: true,
+  includePregnancy: true,
+  includeBreastfeeding: true,
+  includeAllergies: true,
+  includeOrganFunction: true,
+  includeChronicConditions: true,
+  includeMedications: true,
+  includeUnknownGaps: true,
+  includeWarnings: true,
+};
+
+const SHARE_FIELD_LABELS: readonly (readonly [keyof HandoffShareFields, string])[] = [
+  ['includeAgeGroup', '年龄段'],
+  ['includeSex', '性别'],
+  ['includePregnancy', '孕期'],
+  ['includeBreastfeeding', '哺乳期'],
+  ['includeAllergies', '过敏史'],
+  ['includeOrganFunction', '肝肾功能'],
+  ['includeChronicConditions', '基础病'],
+  ['includeMedications', '在服药箱'],
+  ['includeUnknownGaps', '未知与缺口'],
+  ['includeWarnings', '检查提示'],
+];
+
 /** The parent can mount this content in its shared modal; this component owns no dialog. */
 export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  const current = profile && analysis?.report.profileId !== profile.id ? null : analysis;
-  const warnings = current?.warnings ?? [];
-  const profileFields = [
-    ['成员', profile?.displayName ?? '未选择'],
-    ['年龄段', profile ? ageLabels[profile.ageGroup] : '未填写'],
-    ['性别', profile ? sexLabels[profile.sex] : '未填写'],
-    ['孕期', profile ? statusLabels[profile.pregnancy] : '未填写'],
-    ['哺乳期', profile ? statusLabels[profile.breastfeeding] : '未填写'],
-    ['过敏史', profile ? historyLabel(profile.allergies) : '未填写'],
-    ['肝功能', profile ? organLabels[profile.liverFunction] : '未填写'],
-    ['肾功能', profile ? organLabels[profile.kidneyFunction] : '未填写'],
-    ['基础病', profile ? historyLabel(profile.chronicConditions) : '未填写'],
-  ] as const;
-  const medications = cabinet.map((item) => ({
-    id: item.id,
-    name: item.productName ?? item.chineseGenericName ?? '未命名',
-    frequency: frequencyLabel(item.frequency),
-    ingredients: item.ingredients.length ? item.ingredients.map(ingredientLine) : ['成分未填写'],
-  }));
-  const evidenceById = new Map(current?.evidence.items.map((entry) => [entry.id, entry]));
-  const risks = (current?.report.findings ?? []).filter(({ assessment }) => assessment.level === 'HIGH' || assessment.level === 'MODERATE').map((finding) => ({
-    ...finding,
-    evidence: [...new Set(finding.assessment.evidenceIds)].map((id) => {
-      const entry = evidenceById.get(id);
-      const lines = entry ? [
-        `[${id}] ${entry.title} · ${entry.source} · ${entry.sourceReference}`,
-        entry.excerpt,
-        ...(entry.source === 'OPENFDA_FAERS' ? [entry.limitation] : []),
-        ...(entry.url ? [entry.url] : []),
-      ] : [`[${id}] 证据正文不可用`];
-      return { id, lines };
-    }),
-  }));
-  const emptyMedications = '当前成员药箱还没有已确认条目。';
+  const [shareFields, setShareFields] = useState<HandoffShareFields>(DEFAULT_SHARE_FIELDS);
+
+  const fallbackProfileId = analysis?.report.profileId ?? cabinet[0]?.profileId ?? 'unselected-member';
+  const effectiveProfile: FamilyProfile = profile ?? {
+    id: fallbackProfileId,
+    displayName: '未选择',
+    ageGroup: 'UNKNOWN',
+    sex: 'UNKNOWN',
+    pregnancy: 'UNKNOWN',
+    breastfeeding: 'UNKNOWN',
+    allergies: { status: 'UNKNOWN' },
+    liverFunction: 'UNKNOWN',
+    kidneyFunction: 'UNKNOWN',
+    chronicConditions: { status: 'UNKNOWN' },
+  };
+  const current = analysis && analysis.report.profileId !== effectiveProfile.id ? null : analysis;
+  const scopedCabinet = cabinet.filter((item) => item.profileId === effectiveProfile.id);
+
+  const snapshot = buildHandoffSnapshot({
+    profile: effectiveProfile,
+    cabinet: scopedCabinet,
+    analysis: current ? { report: current.report, evidence: current.evidence } : null,
+    warnings: current ? [...current.warnings] : [],
+    shareFields,
+  });
+
+  const emptyMedications = snapshot.medicationsOmitted
+    ? '已在导出前手动隐藏在服清单。'
+    : '当前成员药箱还没有已确认条目。';
   const emptyRisks = current
     ? '本次检查未记录红 / 黄风险；这不代表已排除全部风险，仍请药师核对完整用药清单与病史。'
     : '尚未生成当前成员的体检结果；请先完成一次药箱体检。';
-  const checkedAt = current ? new Date(current.report.calculatedAt).toLocaleString('zh-CN', { hour12: false }) : '—';
+
+  const checkedAt = snapshot.calculatedAt
+    ? new Date(snapshot.calculatedAt).toLocaleString('zh-CN', { hour12: false })
+    : '—';
+  const generatedAtLabel = new Date(snapshot.generatedAt).toLocaleString('zh-CN', { hour12: false });
+  const versionText = snapshot.versions
+    ? `规则 ${snapshot.versions.ruleVersion} · 药库 ${snapshot.versions.databaseVersion}`
+    : '尚未运行本地体检';
+
   const handoff: HandoffDocument = {
-    title: '就医沟通一页纸',
+    title: snapshot.title,
     sections: [
-      { heading: '成员档案', lines: profileFields.map(([label, value]) => `${label}：${value}`) },
-      { heading: '在服药物与保健品', lines: medications.length ? medications.flatMap((item) => [`${item.name} · ${item.frequency}`, ...item.ingredients]) : [emptyMedications] },
-      { heading: '红黄风险与证据', lines: [
-        ...(current ? [`总体结果：${riskLabel[current.report.overallRisk]}`] : []),
-        ...(risks.length ? risks.flatMap(({ subject, assessment, evidence }) => [
-          `${riskLabel[assessment.level]} · ${subject}：${assessment.reason}`,
-          ...evidence.flatMap(({ lines }) => lines),
-        ]) : [emptyRisks]),
-      ] },
-      ...(warnings.length > 0 ? [{ heading: '检查提示', lines: warnings }] : []),
+      {
+        heading: '成员档案',
+        lines: [
+          ...snapshot.profileFields.map((field) => `${field.label}：${field.value}`),
+          ...(snapshot.excludedFields.length ? [`已排除分享字段：${snapshot.excludedFields.join('、')}`] : []),
+        ],
+      },
+      {
+        heading: '在服药物与保健品',
+        lines: snapshot.medications.length
+          ? snapshot.medications.flatMap((item) => [`${item.name} · ${item.frequency}`, ...item.ingredients])
+          : [emptyMedications],
+      },
+      {
+        heading: '红黄风险与证据',
+        lines: [
+          ...(snapshot.overallRisk ? [`总体结果：${riskLabel[snapshot.overallRisk]}`] : []),
+          ...(snapshot.risks.length
+            ? snapshot.risks.flatMap((risk) => [`${riskLabel[risk.level]} · ${risk.subject}：${risk.reason}`, ...risk.evidenceLines])
+            : [emptyRisks]),
+        ],
+      },
+      ...(snapshot.unknownGaps.length > 0
+        ? [{
+          heading: '未知项与数据缺口',
+          lines: snapshot.unknownGaps.flatMap((gap) => [`${riskLabel[gap.level]} · ${gap.subject}：${gap.reason}`, ...gap.evidenceLines]),
+        }]
+        : []),
+      ...(snapshot.warnings.length > 0 ? [{ heading: '检查提示', lines: snapshot.warnings }] : []),
     ],
-    footer: `仅用于与医生或药师沟通，不替代诊疗、处方或急救。体检时间：${checkedAt}。`,
+    footer: `${snapshot.disclaimers.join(' ')} 体检时间：${checkedAt} · 导出时间：${generatedAtLabel} · ${versionText}。`,
   };
+
+  function toggleShareField(field: keyof HandoffShareFields) {
+    setShareFields((prev) => ({ ...prev, [field]: !prev[field] }));
+  }
 
   function print() {
     setExportError('');
@@ -130,22 +151,33 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
           {exporting ? '正在生成 PNG…' : '下载 PNG'}
         </button>
       </div>
+      <details className="pc-details handoff-share-details">
+        <summary>导出前筛选分享字段（取消勾选可隐藏隐私信息）</summary>
+        <div className="handoff-share-fields">
+          {SHARE_FIELD_LABELS.map(([key, label]) => (
+            <label key={key} className="checkbox-row">
+              <input type="checkbox" checked={shareFields[key]} onChange={() => toggleShareField(key)} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      </details>
       {exportError && <p className="warning-card" role="alert">{exportError}</p>}
 
       <div className="handoff-grid">
-        {profileFields.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        {snapshot.profileFields.map((field) => <div key={field.label}><span>{field.label}</span><strong>{field.value}</strong></div>)}
       </div>
 
       <div className="handoff-section">
         <h3>在服药物与保健品</h3>
-        {medications.length === 0 ? (
+        {snapshot.medications.length === 0 ? (
           <p className="handoff-empty">{emptyMedications}</p>
         ) : (
           <div className="handoff-table-wrap">
             <table className="handoff-table" aria-label="在服药物与保健品">
               <thead><tr><th scope="col">名称</th><th scope="col">活性成分与单次剂量</th><th scope="col">服用频次</th></tr></thead>
               <tbody>
-                {medications.map((item) => (
+                {snapshot.medications.map((item) => (
                   <tr key={item.id}>
                     <td data-label="名称">{item.name}</td>
                     <td data-label="活性成分与剂量">{item.ingredients.map((line, index) => <div key={index}>{line}</div>)}</td>
@@ -161,21 +193,19 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
       <div className="handoff-section">
         <div className="handoff-risk-head">
           <h3>红黄风险与证据</h3>
-          {current && <RiskBadge level={current.report.overallRisk} />}
+          {snapshot.overallRisk && <RiskBadge level={snapshot.overallRisk} />}
         </div>
-        {risks.length === 0 ? (
+        {snapshot.risks.length === 0 ? (
           <p className="handoff-empty">{emptyRisks}</p>
         ) : (
           <ul className="handoff-risks">
-            {risks.map(({ id, subject, assessment, evidence }) => (
-              <li key={id}>
-                <RiskBadge level={assessment.level} />
+            {snapshot.risks.map((risk) => (
+              <li key={risk.id}>
+                <RiskBadge level={risk.level} />
                 <div>
-                  <strong>{subject}</strong>
-                  <p>{assessment.reason}</p>
-                  {evidence.map((entry) => (
-                    <div key={entry.id}>{entry.lines.map((line, index) => <p key={index}>{line}</p>)}</div>
-                  ))}
+                  <strong>{risk.subject}</strong>
+                  <p>{risk.reason}</p>
+                  {risk.evidenceLines.map((line, index) => <p key={index}>{line}</p>)}
                 </div>
               </li>
             ))}
@@ -183,7 +213,25 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
         )}
       </div>
 
-      {warnings.length > 0 && <div className="warning-card"><strong>检查提示</strong>{warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
+      {snapshot.unknownGaps.length > 0 && (
+        <div className="handoff-section">
+          <h3>未知项与数据缺口</h3>
+          <ul className="handoff-risks">
+            {snapshot.unknownGaps.map((gap) => (
+              <li key={gap.id}>
+                <RiskBadge level={gap.level} />
+                <div>
+                  <strong>{gap.subject}</strong>
+                  <p>{gap.reason}</p>
+                  {gap.evidenceLines.map((line, index) => <p key={index}>{line}</p>)}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {snapshot.warnings.length > 0 && <div className="warning-card"><strong>检查提示</strong>{snapshot.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
       <p className="disclaimer">{handoff.footer}</p>
     </section>
   );

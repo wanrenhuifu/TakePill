@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnalysisResult, FamilyProfile, FsmState } from '@takepill/shared';
 import { GUEST_CHAT_OWNER, type ChatMessageRecord } from '../src/storage/db';
-import { repository } from '../src/storage/repository';
+import { clearAllLocalData, exportLocalBackup, listProfiles, removeProfile, repository, restoreLocalBackup, saveProfile } from '../src/storage/repository';
 
 const storage = vi.hoisted(() => {
   type Row = Record<string, unknown>;
@@ -37,6 +37,8 @@ const storage = vi.hoisted(() => {
         return key;
       },
       bulkAdd: async (items: Row[]): Promise<void> => { for (const row of items) await table.add(row); },
+      toArray: async () => [...rows.values()].map(row => structuredClone(row)),
+      clear: async () => { rows.clear(); },
       delete: async (key: unknown) => { rows.delete(key); },
       filter: (matches: Predicate) => collection(matches),
       toCollection: () => collection(() => true),
@@ -160,6 +162,11 @@ describe('local chat storage', () => {
       expect.objectContaining({ type: 'proposal_refs', batchIds: ['batch-1'] }),
     ]));
     expect(stored).not.toHaveProperty('batch');
+    expect(stored?.orchestration?.[2]).not.toHaveProperty('warnings');
+    const block = { type: 'deterministic_result', status: 'COMPLETE', analysis, warnings: ['DailyMed 查询超时', 'MCP 未连接'] } as const;
+    await repository.sessions.append({ ...a, role: 'assistant', orchestration: [{ ...block, warnings: [...block.warnings] }] });
+    expect((await repository.sessions.messages(first.id, a.sessionId))[1]?.orchestration).toEqual([block]);
+    await expect(repository.sessions.append({ ...a, orchestration: [{ ...block, warnings: ['  '] }] })).rejects.toThrow();
   });
 
   it('persists read-only snapshots from the owning member, but not pending state or foreign reports', async () => {
@@ -217,5 +224,46 @@ describe('local chat storage', () => {
     expect(await repository.cabinet.list(second.id)).toHaveLength(1);
     expect(await repository.sessions.messages(second.id, 'b-session')).toHaveLength(1);
     expect(await proposals.get('b-receipt')).toBeDefined();
+  });
+
+  it('exports, validates, restores, and clears local member backups without API keys', async () => {
+    await saveProfile(first);
+    await saveProfile(second);
+    expect((await listProfiles()).map((p) => p.id).sort()).toEqual(['a', 'b']);
+
+    await repository.cabinet.save({
+      id: 'cab-1',
+      profileId: first.id,
+      productName: '测试药品',
+      chineseGenericName: null,
+      category: 'MEDICATION',
+      frequency: { kind: 'UNKNOWN' },
+      contraindicationExcerpts: [],
+      ingredients: [{ labelName: 'acetaminophen', inn: 'acetaminophen', rxcui: null, dosePerIntake: null }],
+      confirmation: { cardId: 'c1', confirmedBy: 'USER', confirmedAt: early },
+    });
+    await repository.config.write('byok', { apiKey: 'secret-never-exported' });
+
+    const backup = await exportLocalBackup(late);
+    expect(backup.profiles).toHaveLength(2);
+    expect(backup.cabinetItems).toHaveLength(1);
+    expect(JSON.stringify(backup)).not.toContain('secret-never-exported');
+
+    await expect(restoreLocalBackup({ version: 1, exportedAt: late, profiles: [], cabinetItems: [{ id: 'bad' }] }, 'replace')).rejects.toThrow();
+    expect(await listProfiles()).toHaveLength(2);
+
+    await removeProfile(second.id);
+    expect(await listProfiles()).toHaveLength(1);
+
+    const restored = await restoreLocalBackup(backup, 'replace');
+    expect(restored).toEqual({ profiles: 2, cabinetItems: 1 });
+    expect(await listProfiles()).toHaveLength(2);
+
+    await clearAllLocalData({ includeSettings: false });
+    expect(await listProfiles()).toEqual([]);
+    expect(await repository.config.read('byok')).toEqual({ apiKey: 'secret-never-exported' });
+
+    await clearAllLocalData({ includeSettings: true });
+    expect(await repository.config.read('byok')).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+import { MAX_EXTERNAL_RESPONSE_BYTES } from '@takepill/core/browser';
 import type { HttpAdapter, HttpResponse, MediaAdapter, MediaSource, MedicationImage, StorageAdapter } from '@takepill/shared';
 import { MAX_MEDICATION_IMAGE_EDGE_PX, MedicationImageSchema } from '@takepill/shared';
 import { repository } from '../storage/repository';
@@ -61,6 +62,9 @@ const publicSourcePaths = new Map([
   ['https://api.fda.gov/drug/enforcement.json', ['sort', 'limit']],
   ['https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json', ['drug_name', 'pagesize']],
   ['https://api.ods.od.nih.gov/dsld/v9/search-filter', ['q', 'size']],
+  ['https://connect.medlineplus.gov/service', ['mainSearchCriteria.v.cs', 'mainSearchCriteria.v.c', 'knowledgeResponseType']],
+  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', ['db', 'term', 'retmode']],
+  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi', ['db', 'id', 'retmode']],
 ]);
 
 // Public reference reads only; private model traffic never uses this adapter.
@@ -81,7 +85,36 @@ export class BrowserHttpAdapter implements HttpAdapter {
       referrerPolicy: 'no-referrer',
       signal: AbortSignal.timeout(request.timeoutMs),
     });
-    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), body: new Uint8Array(await response.arrayBuffer()) };
+    const headers = Object.fromEntries(response.headers.entries());
+    const empty = { status: response.status, headers, body: new Uint8Array() };
+    if (!response.ok || request.method === 'HEAD' || !response.body) {
+      await response.body?.cancel();
+      return empty;
+    }
+    const limit = MAX_EXTERNAL_RESPONSE_BYTES;
+    if (!/^application\/json(?:\s*;|$)/i.test(headers['content-type'] ?? '') || Number(headers['content-length']) > limit) {
+      await response.body.cancel();
+      throw new Error('公共资料响应不是 JSON 或超出大小限制');
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > limit) {
+          await reader.cancel();
+          throw new Error('公共资料响应超出大小限制');
+        }
+        chunks.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    const body = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+    return { status: response.status, headers, body };
   }
 }
 

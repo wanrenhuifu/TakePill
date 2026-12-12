@@ -4,17 +4,20 @@ import {
   ActionProposalSchema,
   AnalysisResultSchema,
   CabinetItemSchema,
-  ConfirmedMedicationSchema,
   EntityIdSchema,
-  FamilyProfileSchema,
+  EvidenceIdSchema,
+  EvidencePackSchema,
+  ExternalEvidenceSourceSchema,
   NonBlankTextSchema,
   RiskLevelSchema,
+  SourceQueryStatusSchema,
 } from '@takepill/shared';
 
 export const OrchestrationToolNameSchema = z.enum([
   'list_family_members',
   'get_member_cabinet',
   'lookup_drug_info',
+  'lookup_external_evidence',
   'run_safety_check',
   'propose_actions',
 ]);
@@ -23,10 +26,14 @@ export type OrchestrationToolName = z.infer<typeof OrchestrationToolNameSchema>;
 export const ListFamilyMembersInputSchema = z.strictObject({});
 export const GetMemberCabinetInputSchema = z.strictObject({ profileId: EntityIdSchema });
 export const LookupDrugInfoInputSchema = z.strictObject({ name: NonBlankTextSchema });
+export const LookupExternalEvidenceInputSchema = z.strictObject({
+  ingredient: NonBlankTextSchema.max(200),
+  rxcui: z.string().regex(/^[1-9]\d*$/).optional(),
+  sources: z.array(ExternalEvidenceSourceSchema).min(1).optional(),
+});
 export const RunSafetyCheckInputSchema = z.strictObject({
   profileId: EntityIdSchema,
   candidateId: EntityIdSchema,
-  candidate: ConfirmedMedicationSchema,
 });
 export const ProposeActionsInputSchema = z.strictObject({
   batch: ActionProposalBatchSchema,
@@ -57,8 +64,8 @@ export const ToolModelRequestSchema = z.strictObject({
 });
 export type ToolModelRequest = z.infer<typeof ToolModelRequestSchema>;
 
-export const FamilyMemberListOutputSchema = z.array(FamilyProfileSchema);
-export const MemberCabinetOutputSchema = z.array(CabinetItemSchema);
+export const FamilyMemberListOutputSchema = z.array(z.strictObject({ id: EntityIdSchema }));
+export const MemberCabinetOutputSchema = z.array(z.strictObject({ id: EntityIdSchema, ingredients: CabinetItemSchema.shape.ingredients, frequency: CabinetItemSchema.shape.frequency }));
 
 export const DrugLookupOutputSchema = z.strictObject({
   query: NonBlankTextSchema,
@@ -75,10 +82,17 @@ export type DrugLookupOutput = z.infer<typeof DrugLookupOutputSchema>;
 
 export const SafetyCheckOutputSchema = z.strictObject({
   candidateId: EntityIdSchema,
-  analysis: AnalysisResultSchema,
-  warnings: z.array(NonBlankTextSchema),
+  risk: RiskLevelSchema,
 });
 export type SafetyCheckOutput = z.infer<typeof SafetyCheckOutputSchema>;
+
+export const LookupExternalEvidenceOutputSchema = z.strictObject({
+  query: NonBlankTextSchema,
+  evidenceIds: z.array(EvidenceIdSchema),
+  sourceStatuses: z.array(SourceQueryStatusSchema),
+  warnings: z.array(NonBlankTextSchema),
+});
+export type LookupExternalEvidenceOutput = z.infer<typeof LookupExternalEvidenceOutputSchema>;
 
 export const ToolErrorSchema = z.strictObject({
   code: z.enum(['UNKNOWN_TOOL', 'INVALID_ARGUMENTS', 'TOOL_FAILED', 'WRITE_BLOCKED', 'UNSUPPORTED']),
@@ -126,6 +140,7 @@ export const BoundedOrchestrationResultSchema = z.strictObject({
   status: z.enum(['COMPLETE', 'BLOCKED', 'DEGRADED', 'MAX_STEPS']),
   assistantText: z.string(),
   deterministicCheckResults: z.array(DeterministicCheckResultSchema),
+  evidencePack: EvidencePackSchema.optional(),
   proposedActions: z.array(QueuedActionSchema),
   toolTrace: z.array(ToolTraceEntrySchema),
   warnings: z.array(NonBlankTextSchema),

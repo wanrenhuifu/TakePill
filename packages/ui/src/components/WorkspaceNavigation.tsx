@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
-  BriefcaseMedical, FlaskConical, History, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen,
+  BriefcaseMedical, FlaskConical, History, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pill,
   Pencil, Plus, SearchCheck, Settings, Trash2, TriangleAlert, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -41,7 +41,7 @@ function Icon({ as: Glyph }: { as: LucideIcon }) {
 
 function Brand() {
   return <div className="pc-brand">
-    <span className="brand-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" /></span>
+    <span className="brand-mark" aria-hidden="true"><Pill size={23} strokeWidth={2.25} /></span>
     <div className="pc-brand-text"><strong>TakePill</strong><span>家庭用药安全台</span></div>
   </div>;
 }

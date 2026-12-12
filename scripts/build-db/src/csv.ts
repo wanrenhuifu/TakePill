@@ -6,7 +6,10 @@ export interface CsvRecord {
 }
 
 export async function readCsvRecords(path: string, expectedHeader: readonly string[]): Promise<readonly CsvRecord[]> {
-  const text = await readFile(path, 'utf8');
+  return parseCsvRecords(path, expectedHeader, await readFile(path, 'utf8'));
+}
+
+export function parseCsvRecords(path: string, expectedHeader: readonly string[], text: string): readonly CsvRecord[] {
   const records: CsvRecord[] = [];
   let row: string[] = [];
   let field = '';
@@ -22,7 +25,7 @@ export async function readCsvRecords(path: string, expectedHeader: readonly stri
     finishField();
     if (row.some((value) => value.length > 0)) records.push({ values: row, line: rowStartLine });
     row = [];
-    rowStartLine = line;
+    rowStartLine = line + 1;
   };
 
   for (let index = 0; index < text.length; index += 1) {
@@ -59,6 +62,7 @@ export async function readCsvRecords(path: string, expectedHeader: readonly stri
   if (!header || header.values.length !== expectedHeader.length || header.values.some((value, index) => value !== expectedHeader[index])) {
     throw new Error(`${path}: 表头不匹配，期望 ${expectedHeader.join(',')}`);
   }
+  if (!records.length) throw new Error(`${path}: CSV 不含数据`);
   return records;
 }
 

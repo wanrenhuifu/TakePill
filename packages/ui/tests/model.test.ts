@@ -227,4 +227,42 @@ describe('browser BYOK', () => {
     expect(JSON.parse(String(request?.body))).toMatchObject({ method: 'initialize', params: { capabilities: {} } });
     expect(request?.body).not.toMatch(/member|profile|cabinet|key/i);
   });
+
+  it('builds a composite evidence adapter including MCP only when mcpUrl is valid', async () => {
+    const withoutMcp = createBrowserModel(config);
+    expect(withoutMcp.hasMcpEndpoint).toBe(false);
+
+    const withMcp = createBrowserModel({ ...config, mcpUrl: 'https://mcp.invalid/mcp' });
+    expect(withMcp.hasMcpEndpoint).toBe(true);
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'mock', version: '1.0.0' } },
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({
+        jsonrpc: '2.0',
+        id: 2,
+        result: { tools: [{ name: 'lookup_drug_evidence', inputSchema: { type: 'object' } }] },
+      }))
+      .mockResolvedValueOnce(Response.json({
+        jsonrpc: '2.0',
+        id: 3,
+        result: { content: [{ type: 'text', text: '仅查询标准药名。' }] },
+      }));
+    vi.stubGlobal('fetch', send);
+    const evidence = await withMcp.createEvidenceAdapter().query({
+      ingredient: 'acetaminophen',
+      sources: ['EXTERNAL_MCP'],
+      includeLactation: false,
+      authorized: true,
+    });
+    expect(evidence.sourceStatuses.find((entry) => entry.source === 'EXTERNAL_MCP')?.status).toBe('OK');
+    expect(evidence.evidence[0]?.source).toBe('EXTERNAL_MCP');
+    expect(send).toHaveBeenCalledTimes(4);
+    for (const [, init] of send.mock.calls) {
+      expect(String(init?.body ?? '')).not.toMatch(/private-profile|member/i);
+    }
+  });
 });

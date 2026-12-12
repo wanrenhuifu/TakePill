@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { MediaSourceSchema, MedicationImageSchema } from './adapters';
 import { EvidenceIdSchema } from './evidence';
-import { EntityIdSchema, NonBlankTextSchema } from './identity';
-import { ConfirmedMedicationSchema, HumanConfirmationCardSchema } from './medication';
+import { EntityIdSchema, FamilyProfileSchema, NonBlankTextSchema } from './identity';
+import { CabinetItemSchema, ConfirmedMedicationSchema, HumanConfirmationCardSchema } from './medication';
 import { AnalysisResultSchema } from './reports';
 
 const inputFields = { profileId: EntityIdSchema };
@@ -71,3 +71,70 @@ export const FsmStateSchema = z.discriminatedUnion('phase', [
   }
 });
 export type FsmState = z.infer<typeof FsmStateSchema>;
+
+export const FsmTransitionActionSchema = z.enum([
+  'preGuardrail',
+  'extracting',
+  'awaitConfirmation',
+  'confirm',
+  'askClarification',
+  'resumeClarification',
+  'checkCommittedCabinet',
+  'analyze',
+  'enrichEvidence',
+  'complete',
+]);
+export type FsmTransitionAction = z.infer<typeof FsmTransitionActionSchema>;
+
+export const FsmTransitionRuleSchema = z.strictObject({
+  action: FsmTransitionActionSchema,
+  fromPhase: FsmPhaseSchema,
+  fromStatus: z.enum(['RUNNING', 'BLOCKED', 'AWAITING_CONFIRMATION', 'AWAITING_CLARIFICATION', 'COMPLETE']),
+  toPhase: FsmPhaseSchema,
+  toStatus: z.enum(['RUNNING', 'BLOCKED', 'AWAITING_CONFIRMATION', 'AWAITING_CLARIFICATION', 'COMPLETE']).optional(),
+});
+
+export const FSM_TRANSITION_RULES = [
+  { action: 'preGuardrail', fromPhase: 'PRE_GUARDRAIL', fromStatus: 'RUNNING', toPhase: 'PRE_GUARDRAIL' },
+  { action: 'extracting', fromPhase: 'PRE_GUARDRAIL', fromStatus: 'RUNNING', toPhase: 'EXTRACTION_AND_CONFIRMATION', toStatus: 'RUNNING' },
+  { action: 'awaitConfirmation', fromPhase: 'PRE_GUARDRAIL', fromStatus: 'RUNNING', toPhase: 'EXTRACTION_AND_CONFIRMATION', toStatus: 'AWAITING_CONFIRMATION' },
+  { action: 'awaitConfirmation', fromPhase: 'EXTRACTION_AND_CONFIRMATION', fromStatus: 'RUNNING', toPhase: 'EXTRACTION_AND_CONFIRMATION', toStatus: 'AWAITING_CONFIRMATION' },
+  { action: 'confirm', fromPhase: 'EXTRACTION_AND_CONFIRMATION', fromStatus: 'AWAITING_CONFIRMATION', toPhase: 'SLOT_FILLING', toStatus: 'RUNNING' },
+  { action: 'askClarification', fromPhase: 'SLOT_FILLING', fromStatus: 'RUNNING', toPhase: 'SLOT_FILLING', toStatus: 'AWAITING_CLARIFICATION' },
+  { action: 'resumeClarification', fromPhase: 'SLOT_FILLING', fromStatus: 'AWAITING_CLARIFICATION', toPhase: 'SLOT_FILLING', toStatus: 'RUNNING' },
+  { action: 'checkCommittedCabinet', fromPhase: 'PRE_GUARDRAIL', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
+  { action: 'analyze', fromPhase: 'SLOT_FILLING', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
+  { action: 'enrichEvidence', fromPhase: 'CITED_EXPLANATION', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
+  { action: 'complete', fromPhase: 'CITED_EXPLANATION', fromStatus: 'RUNNING', toPhase: 'POST_VALIDATION', toStatus: 'COMPLETE' },
+] as const satisfies readonly z.infer<typeof FsmTransitionRuleSchema>[];
+
+export function assertValidFsmTransition(state: FsmState, action: FsmTransitionAction): void {
+  const validAction = FsmTransitionActionSchema.parse(action);
+  const allowed = FSM_TRANSITION_RULES.some(
+    (rule) => rule.action === validAction && rule.fromPhase === state.phase && rule.fromStatus === state.status,
+  );
+  if (!allowed) {
+    throw new Error(`当前状态 ${state.phase}/${state.status} 不允许执行 ${validAction}`);
+  }
+}
+
+export const DemoScenarioIdSchema = z.enum([
+  'cold-overlap',
+  'statin-red-yeast',
+  'unknown-herb',
+  'stop-medication',
+]);
+export type DemoScenarioId = z.infer<typeof DemoScenarioIdSchema>;
+
+export const DemoScenarioResultSchema = z.strictObject({
+  scenarioId: DemoScenarioIdSchema,
+  title: NonBlankTextSchema,
+  eyebrow: NonBlankTextSchema,
+  syntheticDemo: z.literal(true),
+  profile: FamilyProfileSchema,
+  cabinet: z.array(CabinetItemSchema),
+  input: NonBlankTextSchema,
+  replayText: NonBlankTextSchema,
+  state: FsmStateSchema,
+});
+export type DemoScenarioResult = z.infer<typeof DemoScenarioResultSchema>;

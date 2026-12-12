@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { analyzeCabinet, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isManagementIntent, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
-import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState } from '@takepill/shared';
+import { ArrowRight, ArrowUpRight, BriefcaseMedical, CircleHelp, Layers, Leaf, LockKeyhole, ShieldAlert, UserPlus } from 'lucide-react';
+import { exceedsAuditBudget, analyzeCabinet, analyzeCabinetAudit, analyzeQuickCheck, buildQuickCheckAddProposal, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isManagementIntent, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
+import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState, type QuickCheckResult } from '@takepill/shared';
 import { compressMedicationImage } from '../adapters/browser';
-import { demoScenarios, asConfirmed, type DemoScenario } from '../demo/scenarios';
+import { publicSupplementExample, demoScenarios, asConfirmed, DEMO_PROFILE, type DemoScenario } from '../demo/scenarios';
 import { createBrowserModel, readModelSettings, type ModelSettings } from '../model';
 import { useAppStore, type UiAnalysis } from '../state/useAppStore';
 import { useChatHistory } from '../state/useChatHistory';
 import { WorkspaceNavigation, type WorkspaceView as View } from './WorkspaceNavigation';
+import { readDemoSessionId } from '../storage/legacy-migration';
 import { demoProposalDb, GUEST_CHAT_OWNER, type ChatMessageRecord, type ChatOrchestration } from '../storage/db';
 import { actionExamples, buildActionExample, demoProposalCabinet, demoProposalProfile, type ActionExample } from '../demo/action-examples';
-import { cancelProposal, executeProposal, listProposals, saveProposal, type ProposalRecord } from '../storage/action-proposals';
+import { cancelProposal, executeProposal, recheckSchedules, listProposals, saveProposal, type ProposalRecord } from '../storage/action-proposals';
 import { ActionProposalCard } from './ActionProposalCard';
 import { RiskBadge } from './RiskBadge';
 import { MemberSwitcher, ProfilesWorkspace } from './MemberSwitcher';
@@ -23,12 +24,21 @@ import { Settings } from './Settings';
 import { Modal } from './Modal';
 import { MedicationEditor } from './MedicationEditor';
 
+const examples = {
+  'cold-overlap': { icon: Layers, hint: '查重复成分与日剂量' },
+  'warfarin-omega3': { icon: Leaf, hint: '查药物和补充剂搭配' },
+  'statin-red-yeast': { icon: Leaf, hint: '查药物和补充剂搭配' },
+  'unknown-herb': { icon: CircleHelp, hint: '了解哪些信息还缺失' },
+  'stop-medication': { icon: ShieldAlert, hint: '查看处方用药提醒' },
+};
+
 const viewTitles: Record<View, string> = { chat: '安全问答', audit: '家庭药箱与体检', 'quick-check': '买前查一查', profiles: '成员档案管理' };
 type Entry = 'cabinet' | 'quick' | 'chat';
-type Editor = { id: string; draft: ExtractionDraft; member: string; machine: MedicationSafetyMachine; entry: Entry; editing?: CabinetItem; demo: boolean; resume?: boolean };
-type Candidate = { item: CabinetItem; result: UiAnalysis; cabinet: readonly CabinetItem[] };
+type Editor = { id: string; draft: ExtractionDraft; member: string; machine: MedicationSafetyMachine; entry: Entry; editing?: CabinetItem; demo: boolean; source: 'MANUAL' | 'IMAGE'; resume?: boolean };
+type Candidate = { item: CabinetItem; quickCheck: QuickCheckResult; result: UiAnalysis; cabinet: readonly CabinetItem[] };
 const emptyDraft = (productName: string | null = null): ExtractionDraft => ({ productName, chineseGenericName: null, category: 'UNKNOWN', ingredients: [], frequency: { kind: 'UNKNOWN' }, contraindicationExcerpts: [] });
-const draftOf = ({ confirmation: _confirmation, usageNote: _usageNote, ...draft }: ConfirmedMedication): ExtractionDraft => draft;
+const draftOf = ({ productName, chineseGenericName, category, frequency, ingredients, contraindicationExcerpts }: ConfirmedMedication): ExtractionDraft =>
+  ({ productName, chineseGenericName, category, frequency, ingredients, contraindicationExcerpts });
 function downloadSchedule(schedules: readonly CalendarSchedule[], batchId: string, executedAt?: string) {
   const url = URL.createObjectURL(new Blob([generateIcsSchedule(schedules, batchId, executedAt ? new Date(executedAt) : undefined)], { type: 'text/calendar;charset=utf-8' }));
   const link = document.createElement('a');
@@ -42,10 +52,9 @@ function riskChanges(before: UiAnalysis, after: UiAnalysis) {
   const previous = new Map(before.report.findings.map(finding => [key(finding), rank(finding.assessment.level)]));
   return after.report.findings.filter(finding => rank(finding.assessment.level) > (previous.get(key(finding)) ?? 0));
 }
-const demoProfile: FamilyProfile = { id: 'demo-member', displayName: '演示成员（模拟）', ageGroup: 'ADULT', sex: 'UNKNOWN', pregnancy: 'UNKNOWN', breastfeeding: 'UNKNOWN', allergies: { status: 'UNKNOWN' }, chronicConditions: { status: 'UNKNOWN' }, liverFunction: 'UNKNOWN', kidneyFunction: 'UNKNOWN' };
 const newId = () => crypto.randomUUID();
 
-export function Shell({ db }: { db: DatabaseReader | null }) {
+export function Shell({ db, publicDemo = false }: { db: DatabaseReader | null; publicDemo?: boolean }) {
   const store = useAppStore();
   const [view, setView] = useState<View>('chat');
   const [demoPrompt, setDemoPrompt] = useState('');
@@ -53,7 +62,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   const [demoBatchId, setDemoBatchId] = useState<string | null>();
   const [overlay, setOverlay] = useState<'settings' | 'handoff' | null>(null);
   const [settings, setSettings] = useState<ModelSettings>();
-  const [initialDemo] = useState(() => { try { return sessionStorage.getItem('takepill-action-demo'); } catch { return null; } });
+  const [initialDemo] = useState(readDemoSessionId);
   const [demoMode, setDemoMode] = useState(Boolean(initialDemo));
   const [proposalDemo, setProposalDemo] = useState<FamilyProfile | undefined>(() => initialDemo ? demoProposalProfile : undefined);
   const [proposals, setProposals] = useState<ProposalRecord[]>([]);
@@ -73,27 +82,43 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   const [error, setError] = useState('');
   const followup = useRef<CabinetItem | null>(null);
   const token = useRef(0);
-  const model = useMemo(() => settings ? createBrowserModel(settings) : null, [settings]);
-  const active = store.profiles.find(profile => profile.id === store.activeProfileId);
-  const profile = demoMode ? proposalDemo ?? demoProfile : active;
+  const model = useMemo(() => !demoMode && settings ? createBrowserModel(settings) : null, [settings, demoMode]);
+  const active = demoMode ? undefined : store.profiles.find(profile => profile.id === store.activeProfileId);
+  const profile = demoMode ? proposalDemo ?? DEMO_PROFILE : active;
   const proposalScope = demoMode ? 'demo' : 'formal';
   const proposalOwner = demoMode ? demoProposalProfile.id : store.activeProfileId;
   const history = useChatHistory(store.activeProfileId, !demoMode);
   const chatRun = useRef<MedicationSafetyMachine | null>(null);
+  const snapshot = useRef(store.cabinet);
+  useEffect(() => {
+    if (snapshot.current === store.cabinet) return;
+    snapshot.current = store.cabinet;
+    if (demoMode) return;
+    token.current += 1;
+    chatRun.current = null;
+    followup.current = null;
+    setCandidate(undefined); setEditor(undefined); setState(null); setBusy(false);
+  }, [store.cabinet, demoMode]);
   const cabinet = demoMode ? sampleItems : store.cabinet;
   const formalAudit = useMemo(() => {
-    if (!db || !active || !store.cabinet.length || store.cabinet.some(item => item.profileId !== active.id)) return null;
-    return analyzeCabinet(active.id, store.cabinet, db, undefined, active);
-  }, [active, store.cabinet, db]);
-  const sampleProfile = proposalDemo ?? demoProfile;
-  const sampleReport = useMemo(() => demoMode && demoAudit && db && sampleItems.length ? analyzeCabinet(sampleProfile.id, sampleItems, db, undefined, sampleProfile) : null, [demoMode, demoAudit, db, sampleItems, sampleProfile]);
+    if (demoMode || store.loading || store.storageError || !db || !active || exceedsAuditBudget(store.cabinet) || !store.cabinet.length || store.cabinet.some(item => item.profileId !== active.id)) return null;
+    return analyzeCabinetAudit({ profileId: active.id, profile: active, cabinet: store.cabinet }, db);
+  }, [demoMode, active, store.loading, store.storageError, store.cabinet, db]);
+  const sampleProfile = proposalDemo ?? DEMO_PROFILE;
+  const sampleReport = useMemo(() => {
+    if (!demoMode || !demoAudit || !db || !sampleItems.length || exceedsAuditBudget(sampleItems) || sampleItems.some(item => item.profileId !== sampleProfile.id)) return null;
+    return analyzeCabinetAudit({ profileId: sampleProfile.id, profile: sampleProfile, cabinet: sampleItems }, db);
+  }, [demoMode, demoAudit, db, sampleItems, sampleProfile]);
   const audit = demoMode ? sampleReport : formalAudit;
-  const result = candidate && candidate.item.profileId === profile?.id && candidate.cabinet === cabinet ? candidate : undefined;
+  const result = !store.loading && !store.storageError && candidate && candidate.item.profileId === profile?.id && candidate.cabinet === cabinet ? candidate : undefined;
 
   useEffect(() => {
-    void useAppStore.getState().load().catch(() => setError('无法读取本地家庭档案。'));
-    void readModelSettings().then(setSettings).catch(() => setError('无法读取本地模型设置。'));
-  }, []);
+    if (demoMode) { setSettings(undefined); return; }
+    let current = true;
+    void useAppStore.getState().load().catch(() => { if (current) setError('无法读取本地家庭档案。'); });
+    void readModelSettings().then(value => { if (current) setSettings(value); }).catch(() => { if (current) setError('无法读取本地模型设置。'); });
+    return () => { current = false; };
+  }, [demoMode]);
   function invalidate() {
     token.current += 1; chatRun.current = null; followup.current = null;
     history.select(); setDemoPrompt(''); setDemoBatchId(null); setAlerts([]); setEditor(undefined); setCandidate(undefined); setState(null); setBusy(false); setError(''); setInput('');
@@ -146,7 +171,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     const assistantText = text?.trim() || resultText(result);
     const blocks: ChatOrchestration = [{ type: 'trace', phase: result.phase, status: result.status === 'BLOCKED' ? 'BLOCKED' : result.status === 'COMPLETE' ? 'COMPLETE' : 'RUNNING', label: result.status === 'BLOCKED' ? '已拦截并提供就医指引' : `已完成${result.phase === 'POST_VALIDATION' ? '结果核对' : '本阶段'}` }];
     if (assistantText) blocks.push({ type: 'assistant_text', text: assistantText });
-    if ('analysis' in result) blocks.push({ type: 'deterministic_result', status: result.status === 'COMPLETE' ? 'COMPLETE' : 'CITED_EXPLANATION', analysis: result.analysis });
+    if ('analysis' in result) blocks.push({ type: 'deterministic_result', status: result.status === 'COMPLETE' ? 'COMPLETE' : 'CITED_EXPLANATION', analysis: result.analysis, warnings: result.warnings.map(w => w.message) });
     if (proposalBatchIds?.length) blocks.push({ type: 'proposal_refs', batchIds: [...proposalBatchIds] });
     return blocks;
   }
@@ -165,6 +190,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   function toggleDemo() {
     if (proposalLock.current) return;
     rememberDemo(null); setProposalDemo(undefined);
+    if (initialDemo && demoMode) { window.location.reload(); return; }
     invalidate(); setOverlay(null); setSample(undefined); setSampleItems([]); setDemoAudit(false); setDemoMode(!demoMode); navigate('chat');
   }
   function isCurrent(live: number, member: string, demo: boolean, epoch = store.profileEpoch) {
@@ -185,7 +211,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   function openEditor(entry: Entry, machine: MedicationSafetyMachine, member: string, demo: boolean, draft: ExtractionDraft, source: 'MANUAL' | 'IMAGE' = 'MANUAL', editing?: CabinetItem) {
     const card = createConfirmationCard(newId(), source, draft);
     machine.awaitConfirmation(card);
-    setEditor({ id: card.id, draft: card.draft, member, machine, entry, editing, demo });
+    setEditor({ id: card.id, draft: card.draft, member, machine, entry, editing, demo, source });
   }
   function begin(entry: Entry, text = '', editing?: CabinetItem) {
     setError(''); if (entry === 'quick') setCandidate(undefined);
@@ -198,7 +224,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     }
     if (!demoMode && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功后再检查。'); return; }
     const { machine, blocked } = start(entry, text, profile, cabinet.filter(item => item.id !== editing?.id), demoMode);
-    if (entry === 'chat') recordUser(text);
+    if (entry === 'chat' && text.trim()) recordUser(text);
     if (blocked) { if (entry === 'chat' && !demoMode) recordResult(machine.current); setEditor(undefined); return; }
     const linked = entry === 'chat' ? followup.current : null;
     if (entry === 'chat') followup.current = null;
@@ -244,10 +270,10 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     invalidate(); setOverlay(null); setDemoMode(true); setSample(scenario); setDemoAudit(false);
     const seeded = scenario.items.slice(0, -1);
     setSampleItems(seeded); setDemoPrompt(scenario.input); navigate('chat');
-    const { machine, blocked } = start('chat', scenario.input, demoProfile, seeded, true);
+    const { machine, blocked } = start('chat', scenario.input, DEMO_PROFILE, seeded, true);
     if (blocked) return;
     const item = scenario.items.at(-1);
-    if (item) openEditor('chat', machine, demoProfile.id, true, draftOf(asConfirmed(item)));
+    if (item) openEditor('chat', machine, DEMO_PROFILE.id, true, draftOf(asConfirmed(item)));
   }
   function finish(machine: MedicationSafetyMachine, demo: boolean) {
     const stage = machine.current;
@@ -264,27 +290,50 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
       recordResult(model?.hasReasoning ? stage : machine.complete());
     }
   }
-  async function commit(draft: ExtractionDraft) {
+  async function commit(draft: ExtractionDraft, details?: { specification?: string; route?: string }) {
     if (!editor || profile?.id !== editor.member) throw new Error('成员已切换，请重新开始。');
     const { machine, member, demo, entry, editing } = editor;
     if (!db) throw new Error('本地药库未就绪，请加载后重新开始检查。');
-    const medication = ConfirmedMedicationSchema.parse({ ...draft, ...(editing?.usageNote ? { usageNote: editing.usageNote } : {}), confirmation: { cardId: editor.id, confirmedBy: 'USER', confirmedAt: new Date().toISOString() } });
-    const item = CabinetItemSchema.parse({ ...medication, profileId: member, id: editing?.id ?? `${machine.current.runId}-candidate-0` });
+    const medication = ConfirmedMedicationSchema.parse({ ...draft, ...details, source: editing?.source ?? editor.source, ...(editing?.usageNote ? { usageNote: editing.usageNote } : {}), confirmation: { cardId: editor.id, confirmedBy: 'USER', confirmedAt: new Date().toISOString() } });
+    const item = CabinetItemSchema.parse({ ...medication, status: editing?.status ?? 'ACTIVE', startedAt: editing?.startedAt, stoppedAt: editing?.stoppedAt, updatedAt: medication.confirmation.confirmedAt, profileId: member, id: editing?.id ?? `${machine.current.runId}-candidate-0` });
     if (entry === 'cabinet') {
       if (demo) { setSampleItems(items => [...items.filter(row => row.id !== item.id), item]); setDemoAudit(true); }
       else await store.saveCabinetItem(item);
       setEditor(undefined); return;
     }
+    if (exceedsAuditBudget([...cabinet, item])) throw new Error('超过本地核对上限，无法生成完整检查。');
+    if (entry === 'quick' && (!draft.ingredients.length || draft.ingredients.some(i => !i.dosePerIntake) || draft.frequency.kind === 'UNKNOWN' ||
+        (draft.frequency.kind === 'AS_NEEDED' && draft.frequency.maxDosesPerDay === null))) throw new Error('请先补全成分、单次剂量和频次，买前检查尚未执行。');
     if (editor.resume) machine.resumeClarification(medication); else machine.confirm(medication);
     setEditor(undefined);
-    if (entry === 'chat' && !demo && !editor.resume && (!draft.ingredients.length || draft.ingredients.some(row => !row.dosePerIntake) || draft.frequency.kind === 'UNKNOWN')) {
-      machine.askClarification([{ id: 'details', prompt: '还缺成分、单次剂量或每日频次。你想补填，还是先查看有限结果？', options: ['返回补填', '暂不清楚，查看有限结果'] }]);
-      return;
-    }
     const stage = machine.analyze();
     if (stage.phase !== 'CITED_EXPLANATION') return;
     if (entry === 'quick') {
-      setCandidate({ item, cabinet, result: { ...stage.analysis, warnings: stage.warnings.map(warning => warning.message) } }); machine.complete(); return;
+      const quickCheck = { ...stage.analysis, candidateId: item.id, candidate: medication, warnings: stage.warnings.map(w => w.message) };
+      setCandidate({ item, quickCheck, result: { report: quickCheck.report, evidence: quickCheck.evidence, warnings: stage.warnings.map(warning => warning.message) }, cabinet });
+      machine.complete(); return;
+    }
+    if (!demo && model && editor.entry === 'chat') {
+      const live = token.current;
+      const terms = [...new Set(medication.ingredients.flatMap(part => part.inn ? [part.inn] : []))];
+      const mcp = model.hasMcpEndpoint && settings ? '及自配 MCP 服务（' + new URL(settings.mcpUrl).host + '）' : '';
+      const lactation = profile.breastfeeding === 'YES';
+      if (terms.length && window.confirm('本地检查已完成。是否另外把标准成分名「' + terms.join('、') + '」发送到 RxNorm、openFDA、DailyMed、NIH DSLD、MedlinePlus' + (lactation ? '、LactMed（查询目的可能透露哺乳相关信息）' : '') + mcp + '查询资料？不发送档案或聊天。取消即仅用本地结果。')) {
+        setBusy(true);
+        try {
+          const adapter = model.createEvidenceAdapter();
+          for (const ingredient of terms) {
+            if (!isCurrent(live, member, false)) return;
+            const response = await adapter.query({ ingredient, authorized: true, includeLactation: lactation });
+            if (!isCurrent(live, member, false)) return;
+            if (response.query !== ingredient) throw new Error('外部查询不匹配');
+            machine.enrichEvidence(response);
+          }
+        } catch {
+          if (!isCurrent(live, member, false)) return;
+          machine.warn({ phase: 'DETERMINISTIC_ANALYSIS', code: 'EXTERNAL_API_FAILED', message: '部分外部资料未能核实，保留本地结果。' });
+        } finally { if (live === token.current) setBusy(false); }
+      }
     }
     if (demo && sample) { setSampleItems(items => [...items, item]); setDemoAudit(true); }
     finish(machine, demo);
@@ -295,10 +344,10 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     const medication = machine.current.confirmedMedications[0];
     if (!medication) return;
     if (option === '返回补填') {
-      setEditor({ id: medication.confirmation.cardId, draft: draftOf(medication), member: profile.id, machine, entry: 'chat', demo: demoMode, resume: true });
+      setEditor({ id: medication.confirmation.cardId, draft: draftOf(medication), member: profile.id, machine, entry: 'chat', demo: demoMode, source: 'MANUAL', resume: true });
       return;
     }
-    try { machine.resumeClarification(medication); machine.analyze(); finish(machine, demoMode); }
+    try { machine.resumeClarification(medication, 'LIMITED_REVIEW'); machine.analyze(); finish(machine, demoMode); }
     catch { setError('无法继续检查，请重新开始。'); }
   }
   async function explain() {
@@ -319,12 +368,33 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     } finally { if (live === token.current) setBusy(false); }
   }
   async function addCandidate() {
-    if (!result || result.item.profileId !== profile?.id) return;
+    if (!result || result.item.profileId !== profile?.id || !profile || proposalLock.current) return;
+    if (demoMode) {
+      if (!window.confirm('演示模式下仅将候选药品加入临时演示药箱（不写入真实家庭药箱）。继续？')) return;
+      setSampleItems(items => [...items, result.item]); setDemoAudit(true); setCandidate(undefined); navigate('audit');
+      return;
+    }
+    const epoch = store.profileEpoch;
+    const owner = profile.id;
+    const batchId = newId();
+    const label = result.quickCheck.candidate.productName ?? result.quickCheck.candidate.chineseGenericName ?? '候选药品';
+    proposalLock.current = true; setProposalBusy(true); setError(''); setProposalError(''); setProposalNotice('');
     try {
-      if (demoMode) { setSampleItems(items => [...items, result.item]); setDemoAudit(true); }
-      else await store.saveCabinetItem(result.item);
-      setCandidate(undefined); navigate('audit');
-    } catch { setError('转入药箱失败，候选结果仍保留。'); }
+      if (!db) throw new Error('药库未就绪');
+      const checked = analyzeQuickCheck({ profileId: owner, profile, candidateId: result.item.id,
+        source: result.item.source === 'IMAGE' ? 'IMAGE' : 'MANUAL' }, result.quickCheck.candidate, cabinet, db);
+      const batch = buildQuickCheckAddProposal(checked, batchId, result.item.usageNote ?? null);
+      const recorded = history.append({ role: 'user', content: `将买前检查的「${label}」加入当前成员药箱` });
+      await recorded.saved;
+      if (useAppStore.getState().activeProfileId !== owner || useAppStore.getState().profileEpoch !== epoch) return;
+      await saveProposal({ batch, ownerId: owner, scope: 'formal', createdAt: new Date().toISOString(), status: 'pending', sessionId: recorded.key.id });
+      recordProposalRefs([batch.batchId]);
+      const records = await listProposals(owner, 'formal');
+      if (useAppStore.getState().profileEpoch !== epoch) return;
+      setProposals(records); setCandidate(undefined); navigate('chat');
+      setProposalNotice('已生成加入药箱的待确认操作卡，请核对后点击「确认执行」。');
+    } catch { setError('未能生成待确认加药卡片，候选结果仍保留。'); }
+    finally { proposalLock.current = false; setProposalBusy(false); }
   }
   async function remove(item: CabinetItem) {
     if (item.profileId !== profile?.id || !window.confirm(`从当前药箱删除「${item.productName ?? item.chineseGenericName ?? '此药品'}」？`)) return;
@@ -336,16 +406,81 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     if (!wantsRiskCheck(text) || !isManagementIntent(text)) return false;
     const guard = inspectPreGuardrail(newId(), profile.id, text);
     if (guard.status === 'BLOCKED') { recordUser(text); setState(guard); recordResult(guard); return true; }
-    try {
-      const result = await model.orchestrate({ runId: newId(), profileId: profile.id, input: text, context: { members: store.profiles, cabinets: { [profile.id]: cabinet }, db, profile }, model: { supportsTools: false, step: async () => ({ assistantText: '', toolCalls: [] }) } });
-      recordUser(text);
-      if (result.deterministicCheckResults[0]) {
-        const check = result.deterministicCheckResults[0];
-        setState({ runId: newId(), profileId: profile.id, phase: 'CITED_EXPLANATION', status: 'RUNNING', analysis: check.analysis, warnings: check.warnings.map(message => ({ phase: 'DETERMINISTIC_ANALYSIS', code: 'DATA_COVERAGE_GAP', message })) });
-      }
-      if (result.warnings.length) setProposalNotice(result.warnings.join(' '));
+    if (!window.confirm('将把这条需求发送给你配置的主模型做受限分析与操作草案整理（仅本次输入与当前成员编号，不发送其他家庭成员资料，不自动写入药箱）。继续？')) {
+      setProposalNotice('已取消发送给主模型，未修改任何档案或药箱。');
       return true;
-    } catch { setProposalNotice('受限工具编排不可用，已回退到原有人工确认流程。'); return false; }
+    }
+    const live = ++token.current;
+    const epoch = store.profileEpoch;
+    const member = profile.id;
+    const batchId = newId();
+    const runId = newId();
+    proposalLock.current = true; setProposalBusy(true); setBusy(true);
+    try {
+      const orchestrationResult = await model.orchestrate({
+        runId,
+        profileId: member,
+        input: text,
+        context: {
+          members: [profile],
+          cabinets: { [member]: cabinet },
+          db,
+          profile,
+          authorizedExternalSources: false,
+        },
+      });
+      if (!isCurrent(live, member, false, epoch)) return true;
+      const recorded = history.append({ role: 'user', content: text });
+      await recorded.saved;
+      if (!isCurrent(live, member, false, epoch)) return true;
+      const batchIds: string[] = [];
+      if (orchestrationResult.proposedActions.length > 0) {
+        const batch = ActionProposalBatchSchema.parse({
+          batchId,
+          summary: '仅为资料记录草稿，尚未核实风险，不是用药建议。',
+          warnings: orchestrationResult.warnings,
+          checkRisks: true,
+          actions: orchestrationResult.proposedActions.map(queued => ({ ...queued.action, selected: true })),
+        });
+        await saveProposal({ batch, ownerId: member, scope: 'formal', createdAt: new Date().toISOString(), status: 'pending', sessionId: recorded.key.id });
+        batchIds.push(batch.batchId);
+        const records = await listProposals(member, 'formal');
+        if (!isCurrent(live, member, false, epoch)) return true;
+        setProposals(records);
+      }
+      setState(null);
+      const blocks: ChatOrchestration = [{
+        type: 'trace',
+        phase: 'POST_VALIDATION',
+        status: orchestrationResult.status === 'BLOCKED' ? 'BLOCKED' : orchestrationResult.status === 'COMPLETE' ? 'COMPLETE' : 'WAITING',
+        label: orchestrationResult.toolTrace.length
+          ? `受限工具编排已执行 ${orchestrationResult.toolTrace.length} 次调用（${orchestrationResult.status}）`
+          : `受限工具编排状态：${orchestrationResult.status}`,
+      }];
+      for (const check of orchestrationResult.deterministicCheckResults) {
+        blocks.push({ type: 'deterministic_result', status: 'CITED_EXPLANATION', analysis: check.analysis, warnings: [...check.warnings, ...orchestrationResult.warnings] });
+      }
+      if (batchIds.length) blocks.push({ type: 'proposal_refs', batchIds });
+      const fallbackText = batchIds.length ? '已整理为待核对记录，不代表可开始用药。' : '尚未核对药品，请先确认药品信息。';
+      blocks.push({ type: 'assistant_text', text: fallbackText });
+      history.append({ role: 'assistant', content: fallbackText, orchestration: blocks });
+      if (!batchIds.length && !orchestrationResult.deterministicCheckResults.length) begin('chat');
+      if (orchestrationResult.warnings.length) setProposalNotice(orchestrationResult.warnings.join(' '));
+      return true;
+    } catch (cause) {
+      if (cause instanceof Error && cause.message.includes('没有受限工具编排能力')) {
+        setProposalNotice('受限工具编排不可用，已回退到原有人工确认流程。');
+        return false;
+      }
+      if (isCurrent(live, member, false, epoch)) {
+        setProposalError('受限工具编排未能完成，未修改家庭档案或药箱；可检查模型连接或改用手动操作。');
+      }
+      return true;
+    } finally {
+      if (live === token.current) setBusy(false);
+      proposalLock.current = false;
+      setProposalBusy(false);
+    }
   }
   async function propose(text: string, example?: ActionExample) {
     if (proposalLock.current) return;
@@ -404,7 +539,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     if (record.scope === 'formal' && (useAppStore.getState().activeProfileId !== record.ownerId || store.loading)) throw new Error('当前成员记录未就绪。');
     proposalLock.current = true; setProposalBusy(true); setProposalNotice('');
     try {
-      const output = await executeProposal(record, batch);
+      const output = await executeProposal(record, batch, db);
       setProposals(records => records.map(item => item.batch.batchId === record.batch.batchId ? output.record : item));
       if (output.alreadyHandled) return;
       const ownerUnchanged = record.scope === 'demo' || useAppStore.getState().profileEpoch === store.profileEpoch;
@@ -420,7 +555,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
         await store.refreshCabinet();
       }
       if (record.scope === 'formal' && useAppStore.getState().profileEpoch !== store.profileEpoch) return;
-      if (db && destination && output.record.batch.checkRisks) {
+      if (db && destination && !exceedsAuditBudget(destination.after)) {
         if (record.scope === 'demo' || destination.profile.id === record.ownerId) {
           const { machine } = start('chat', '', destination.profile, destination.after, record.scope === 'demo');
           machine.checkCommittedCabinet(); finish(machine, record.scope === 'demo');
@@ -431,7 +566,7 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
       }
       if (db) {
         const changes = output.members.flatMap(({ profile, before, after }) => {
-          if (JSON.stringify(before) === JSON.stringify(after)) return [];
+          if (exceedsAuditBudget(before) || exceedsAuditBudget(after) || JSON.stringify(before) === JSON.stringify(after)) return [];
           const findings = riskChanges(analyzeCabinet(profile.id, before, db, undefined, profile), analyzeCabinet(profile.id, after, db, undefined, profile));
           return findings.length ? [{ member: profile.id, findings }] : [];
         });
@@ -449,18 +584,24 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
   const visibleProposals = proposals.filter(record => record.scope === proposalScope && record.ownerId === proposalOwner);
   const linkedCards = visibleProposals.filter(record => record.sessionId !== undefined && record.sessionId === history.session?.id);
   const legacyCards = visibleProposals.filter(record => record.sessionId === undefined);
-  const messages: ChatMessageRecord[] = demoMode ? (demoPrompt ? [{ profileId: demoProfile.id, role: 'user', content: demoPrompt, createdAt: '' }] : []) : history.messages;
+  const messages: ChatMessageRecord[] = demoMode ? (demoPrompt ? [{ profileId: DEMO_PROFILE.id, role: 'user', content: demoPrompt, createdAt: '' }] : []) : history.messages;
   const doseIds = new Set(audit?.report.dailyDoses.filter(dose => dose.status === 'ABOVE_LIMIT').map(dose => 'dose-' + dose.ingredient));
   // A daily limit is also emitted as a finding; count that same finding only once.
   const highRiskCount = new Set([...doseIds, ...(audit?.report.findings.filter(finding => finding.assessment.level === 'HIGH').map(finding => finding.id) ?? [])]).size;
-  const summary = (!demoMode && store.loading) ? '正在读取当前药箱' : (!demoMode && store.storageError) ? '当前药箱读取失败'
+  const summary = exceedsAuditBudget(cabinet) ? '药箱超出核对上限，未生成完整报告' : (!demoMode && store.loading) ? '正在读取当前药箱' : (!demoMode && store.storageError) ? '当前药箱读取失败'
     : !cabinet.length ? '当前无在服药品' : '当前药箱 ' + cabinet.length + ' 种药 · ' + (highRiskCount ? '检出 ' + highRiskCount + ' 项高危风险'
     : audit ? '未检出高危项，不等同于安全' : '尚未完成本地体检');
   function renderProposal(record: ProposalRecord) {
+    const downloadToken = token.current;
     const openCabinet = <button type="button" className="button button-secondary" onClick={() => { const member = record.receipt?.memberIds.find(id => id === store.activeProfileId) ?? record.receipt?.memberIds[0]; if (!demoMode && member) void store.selectProfile(member); navigate('audit'); }}>去药箱查看</button>;
-    return <ActionProposalCard key={record.batch.batchId} batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} footerAction={record.status === 'executed' ? openCabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length ? () => {
-      try { downloadSchedule(record.schedules!, record.batch.batchId, record.receipt?.executedAt); setProposalNotice('已发起日历下载。'); }
-      catch { setProposalNotice('未能下载日历。'); }
+    return <ActionProposalCard key={record.batch.batchId} batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} footerAction={record.status === 'executed' ? openCabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length && record.scope === 'formal' ? async () => {
+      if (!window.confirm('复查当前药箱并重新导出日程？文件包含用药信息。')) return;
+      try {
+        const schedules = await recheckSchedules(record, db);
+        if (useAppStore.getState().activeProfileId !== record.ownerId || token.current !== downloadToken) return;
+        downloadSchedule(schedules, record.batch.batchId, record.receipt?.executedAt);
+        setProposalNotice('已发起日历下载。');
+      } catch { setProposalNotice('日程未通过当前药箱复查或无法下载。请与药师核对。'); }
     } : undefined} />;
   }
   const proposalFeedback = <>
@@ -468,10 +609,26 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     {proposalNotice && <p className="muted" role="status">{proposalNotice}</p>}
     {alerts.filter(alert => alert.member === profile?.id).map((alert, index) => <section key={index} className="warning-card" aria-label="药箱新增或加重的风险"><strong>药箱新增或加重的风险</strong>{alert.findings.map(finding => <p key={finding.id}><RiskBadge level={finding.assessment.level} /> {finding.subject}：{finding.assessment.reason}</p>)}</section>)}
   </>;
-  const shortcuts = <div className="pc-chat-shortcuts" aria-label="免 Key 演示与操作示例">
-    {demoScenarios.map(scenario => <button className="hint-chip" key={scenario.id} type="button" disabled={busy || proposalBusy || (!db && !scenario.guardrailInput)} onClick={() => selectDemo(scenario)}>{scenario.title}</button>)}
-    {actionExamples.map(example => <button type="button" key={example.id} className="hint-chip" disabled={busy || proposalBusy} onClick={() => void propose(example.text, example)}>{example.label.replace(/^演示：/, '')}</button>)}
-  </div>;
+  const shortcuts = <section className="pc-examples" aria-label="免 Key 演示与操作示例">
+    <div className="example-heading"><h2>试试这些例子</h2><span>虚构资料 · 不写入你的药箱</span></div>
+    <div className="pc-chat-shortcuts">
+      {demoScenarios.map(entry => {
+        const scenario = publicDemo && entry.id === 'statin-red-yeast' ? publicSupplementExample : entry;
+        const { icon: Icon, hint } = examples[scenario.id];
+        return <button className="example-card" key={scenario.id} type="button" aria-label={scenario.title}
+          disabled={busy || proposalBusy || (!db && !scenario.guardrailInput)} onClick={() => selectDemo(scenario)}>
+          <span className="example-icon" data-scenario={scenario.id}><Icon size={20} aria-hidden="true" /></span>
+          <span><strong>{scenario.title}</strong><small>{hint}</small></span>
+          <ArrowUpRight size={17} aria-hidden="true" />
+        </button>;
+      })}
+    </div>
+    <div className="example-actions"><span>操作演示</span>
+      {actionExamples.map(example => <button type="button" key={example.id} className="link-button" disabled={busy || proposalBusy} onClick={() => void propose(example.text, example)}>
+        {example.id === 'mother' ? '给妈妈建档与核对日程' : example.label.replace(/^演示：/, '')}<ArrowRight size={14} aria-hidden="true" />
+      </button>)}
+    </div>
+  </section>;
   const canUseImage = !demoMode && Boolean(model?.hasVision);
   const visionHint = demoMode ? undefined : model?.visionDisabledReason;
   const chat = <SafetyChat input={input} setInput={setInput} onSend={() => {
@@ -483,7 +640,9 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
     proposals={(demoMode ? legacyCards.filter(record => demoBatchId === undefined || record.batch.batchId === demoBatchId) : linkedCards).map(record => ({ id: record.batch.batchId, createdAt: record.createdAt, card: renderProposal(record) }))}
     feedback={proposalFeedback} shortcuts={shortcuts} canUseImage={canUseImage} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')}
     heading={demoMode ? (sample?.title ?? '免 Key 演示') : '今天想核对什么？'}
-    summary={<button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}><span>{summary}</span><span className="pc-cabinet-summary-go">查看药箱体检<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" /></span></button>}
+    summary={!profile && !demoMode && !store.loading && !store.storageError
+      ? <button className="pc-cabinet-summary" type="button" onClick={() => navigate('profiles')}><UserPlus size={18} aria-hidden="true" />先为自己或家人建档<ArrowRight size={16} aria-hidden="true" /></button>
+      : <button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}><BriefcaseMedical size={18} aria-hidden="true" /><span>{summary}</span><span className="pc-cabinet-summary-go">查看药箱体检<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" /></span></button>}
     hasSession={Boolean(history.session)} onClarify={clarify} onExplain={!demoMode && model?.hasReasoning ? () => void explain() : undefined} />;
   return <div className="app-shell pc-app">
     <WorkspaceNavigation view={view} onNavigate={navigate} onNewChat={newChat} member={demoMode ? <span className="pill">演示成员 · 与正式药箱隔离</span> : <MemberSwitcher disabled={proposalBusy} />} memberName={demoMode ? '演示成员' : active?.displayName ?? '未选择成员'}
@@ -491,26 +650,31 @@ export function Shell({ db }: { db: DatabaseReader | null }) {
       onDeleteSession={id => { if (history.session?.id === id) newChat(); void history.remove(id); }} demo={demoMode} onToggleDemo={toggleDemo}
       onSettings={() => setOverlay('settings')} highRiskCount={highRiskCount} disabled={proposalBusy} />
     <div className="pc-stage">
+    <div className="workspace-bar"><span>{viewTitles[view]}</span><span><LockKeyhole size={14} aria-hidden="true" />{demoMode ? '演示空间' : '家庭资料保存在本机'}</span></div>
+    {publicDemo && <aside className="public-coverage">非商业演示 · 药库仅含 DDInter 2.0，未包含 iDISK 补充剂资料。未查到不代表安全。</aside>}
     <main className="pc-main" data-view={view}>
       {view !== 'chat' && <div className="intro-row"><div><h1>{viewTitles[view]}</h1>{sample && demoMode && <p className="lede">{sample.title} · 样例不是用药建议。</p>}</div></div>}
+      {!profile && !demoMode && !store.loading && !store.storageError && view !== 'profiles' && view !== 'chat' && <div className="pc-actions"><span>先为自己或家人建立档案，病史不清楚可以留为未知。</span><button type="button" className="button button-secondary" onClick={() => navigate('profiles')}>前往建档</button></div>}
+      {exceedsAuditBudget(cabinet) && <p role="alert" className="warning-card">超过单次核对上限（50 条药品或 100 项成分），未生成完整报告。请携带清单咨询药师。</p>}
       {(error || history.error) && <p className="warning-card" role="alert">{error || history.error}</p>}
       {view === 'audit' && <div className="stack">
         <div className="pc-actions"><button type="button" className="button button-primary" disabled={!db || !profile} onClick={() => begin('cabinet')}>新增药品</button>{!demoMode && model?.hasVision && <label className="button button-secondary file-button">上传药盒<input type="file" accept="image/*" disabled={busy || !profile} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void image('cabinet', file); }} /></label>}<button type="button" className="button button-secondary" disabled={!profile} onClick={() => setOverlay('handoff')}>导出就医一页纸</button></div>
         {!demoMode && !model?.hasVision && visionHint && <p className="muted">{visionHint} <button type="button" className="button button-ghost" onClick={() => setOverlay('settings')}>前往模型设置</button></p>}
         {!profile && <p className="muted">请先在「成员档案管理」中建档，或回到新对话体验免 Key 演示。</p>}
-        {db && <CabinetAudit analysis={audit} onAdd={() => begin('cabinet')} onDiscuss={discuss} />}
-        <section className="audit-section"><h2>在服药箱</h2>{cabinet.length ? <ul className="pc-meds">{cabinet.map(item => <li key={item.id}><div><strong>{item.productName ?? item.chineseGenericName ?? '未命名药品'}</strong><p>{item.ingredients.map(row => `${row.inn ?? row.labelName ?? '未确认成分'}${row.dosePerIntake ? ` ${row.dosePerIntake.amount} ${row.dosePerIntake.unit}` : ''}`).join('、') || '成分待核对'} · {item.frequency.kind === 'DAILY' ? `每日 ${item.frequency.dosesPerDay} 次` : '频次待核对'}</p></div><div className="pc-actions"><button type="button" className="button button-secondary" disabled={!db} onClick={() => begin('cabinet', '', item)}>编辑</button><button type="button" className="button button-ghost" onClick={() => void remove(item)}>删除</button></div></li>)}</ul> : <p className="muted">还没有药品条目。</p>}</section>
+        {db && <CabinetAudit analysis={audit} onAdd={() => begin('cabinet')} onDiscuss={discuss} itemNames={new Map(cabinet.map(item => [item.id, item.productName ?? item.chineseGenericName ?? item.id]))} />}
+        <section className="audit-section"><h2>药箱记录</h2>{cabinet.length ? <ul className="pc-meds">{cabinet.map(item => <li key={item.id}><div><strong>{item.productName ?? item.chineseGenericName ?? '未命名药品'}</strong><p className="muted">{[item.status === 'STOPPED' ? '已停用，不计入体检' : item.status === 'ACTIVE' ? '在用' : '状态待核对，计入体检', item.specification, item.route, item.source === 'IMAGE' ? '图片核对' : item.source === 'MANUAL' ? '手动录入' : '来源待核对'].filter(Boolean).join(' · ')}</p><p>{item.ingredients.map(row => `${row.inn ?? row.labelName ?? '未确认成分'}${row.dosePerIntake ? ` ${row.dosePerIntake.amount} ${row.dosePerIntake.unit}` : ''}`).join('、') || '成分待核对'} · {item.frequency.kind === 'DAILY' ? `每日 ${item.frequency.dosesPerDay} 次` : '频次待核对'}</p></div><div className="pc-actions"><button type="button" className="button button-secondary" disabled={!db} onClick={() => begin('cabinet', '', item)}>编辑</button><button type="button" className="button button-ghost" onClick={() => void remove(item)}>删除</button></div></li>)}</ul> : <p className="muted">还没有药品条目。</p>}</section>
         <details className="pc-details"><summary>错峰服药时间轴</summary><SpacingSchedule analysis={audit} /></details>
       </div>}
-      {view === 'quick-check' && <QuickCheck key={profile?.id ?? 'none'} canCheck={Boolean(db && profile && !busy)} canUseImage={!demoMode && Boolean(model?.hasVision)} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')} onStart={name => begin('quick', name)} onImage={blob => void image('quick', blob)} result={result?.result ?? null} candidateId={result?.item.id} onInvalidate={() => setCandidate(undefined)} onAdd={() => void addCandidate()} onDiscuss={text => discuss(text, result?.item)} />}
+      {view === 'quick-check' && <QuickCheck key={profile?.id ?? 'none'} canCheck={Boolean(db && profile && !busy)} canUseImage={!demoMode && Boolean(model?.hasVision)} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')} onStart={name => begin('quick', name)} onImage={blob => void image('quick', blob)} result={result?.result ?? null} candidateId={result?.quickCheck.candidateId} onInvalidate={() => setCandidate(undefined)} onAdd={() => void addCandidate()} onDiscuss={text => discuss(text, result?.item)} />}
       {view === 'profiles' && <ProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} />}
       {view === 'chat' && chat}
       {view === 'chat' && !demoMode && legacyCards.length > 0 && <details className="pc-details"><summary>旧版操作卡（{legacyCards.length}）</summary><div className="stack">{legacyCards.map(renderProposal)}</div></details>}
     </main>
-    <footer className="footer"><span>本工具不能替代医生、药师或急救服务。</span><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用）</span></footer>
+    <footer className="footer"><span>本工具不能替代医生或药师。请勿据此自行开始、停用、减量或替换处方药。急症请联系当地急救服务。</span><details><summary>数据来源与许可</summary><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://ddinter2.scbdd.com/terms/" target="_blank" rel="noreferrer">来源条款</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用，数据经清洗、重组和压缩后按原许可共享）</span>{publicDemo ? <span><a href="/assets/takepill.manifest.json">药库版本与修改说明</a> · <a href="/licenses.txt">开源许可</a> · 来源不保证完整性或准确性。</span> : <span>iDISK 2.0 · Yu Hou、Jeffrey R. Bishop、Hongfang Liu、Rui Zhang（JMIR 2025;27:e67677）· 含第三方资料，仅限本地核对。</span>}</details></footer>
     </div>
-    {overlay === 'settings' && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} /></Modal>}
+    {overlay === 'settings' && demoMode && <Modal title="演示模式" onClose={() => setOverlay(null)}><p>演示不读取或使用真实密钥。请退出演示后再配置模型。</p></Modal>}
+    {overlay === 'settings' && !demoMode && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} /></Modal>}
     {overlay === 'handoff' && profile && <Modal title="就医一页纸" description="复诊时可出示本页。导出的文件含健康信息，请妥善保存。" onClose={() => setOverlay(null)}><HandoffCard profile={profile} cabinet={cabinet} analysis={audit} /></Modal>}
-    {editor && <Modal title="人工确认药品" description="按药盒或说明书核对成分、单次剂量和频次。未确认前不执行冲突计算。" onClose={() => { setEditor(undefined); setState(null); }}><MedicationEditor key={editor.id} draft={editor.draft} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Modal>}
+    {editor && <Modal title="人工确认药品" description="按药盒或说明书核对成分、单次剂量和频次。未确认前不执行冲突计算。" onClose={() => { setEditor(undefined); setState(null); }}><MedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Modal>}
   </div>;
 }

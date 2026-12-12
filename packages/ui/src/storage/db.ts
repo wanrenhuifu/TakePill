@@ -20,6 +20,7 @@ const ChatDeterministicResultBlockSchema = z.strictObject({
   type: z.literal('deterministic_result'),
   status: z.enum(['CITED_EXPLANATION', 'COMPLETE']),
   analysis: AnalysisResultSchema,
+  warnings: z.array(NonBlankTextSchema).optional(),
 });
 const ChatProposalRefsBlockSchema = z.strictObject({
   type: z.literal('proposal_refs'),

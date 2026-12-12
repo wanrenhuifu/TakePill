@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { EvidenceIdSchema, EvidencePackSchema } from './evidence';
-import { EntityIdSchema, NonBlankTextSchema, RiskLevelSchema, TimestampSchema } from './identity';
-import { ConfirmedMedicationSchema, DoseSchema } from './medication';
+import { EntityIdSchema, FamilyProfileSchema, NonBlankTextSchema, RiskLevelSchema, TimestampSchema } from './identity';
+import { CabinetItemSchema, ConfirmedMedicationSchema, DoseSchema } from './medication';
 
 const EvidenceRefsSchema = z.array(EvidenceIdSchema);
 export const RiskAssessmentSchema = z.discriminatedUnion('level', [
@@ -39,12 +39,20 @@ const DailyDoseSummarySchema = z.discriminatedUnion('status', [
 ]);
 export type DailyDoseSummary = z.infer<typeof DailyDoseSummarySchema>;
 
+export const ReportVersionsSchema = z.strictObject({
+  ruleVersion: NonBlankTextSchema,
+  databaseVersion: NonBlankTextSchema,
+  databaseBuiltAt: TimestampSchema.optional(),
+});
+export type ReportVersions = z.infer<typeof ReportVersionsSchema>;
+
 export const ConflictReportSchema = z.strictObject({
   profileId: EntityIdSchema,
   calculatedAt: TimestampSchema,
   overallRisk: RiskLevelSchema,
   findings: z.array(FindingSchema),
   dailyDoses: z.array(DailyDoseSummarySchema),
+  versions: ReportVersionsSchema.optional(),
 }).superRefine(({ overallRisk, findings, dailyDoses }, ctx) => {
   const levels = findings.map(({ assessment }) => assessment.level);
   const contradictsFindings =
@@ -91,6 +99,9 @@ export const CabinetAuditReportSchema = AnalysisResultSchema.safeExtend({
   const cabinetIds = new Set(itemIds);
   const evidenceIds = new Set(evidence.items.map(({ id }) => id));
   const seenPairs = new Set<string>();
+  if (riskMatrix.length !== itemIds.length * (itemIds.length - 1) / 2) {
+    ctx.addIssue({ code: 'custom', path: ['riskMatrix'], message: '药箱矩阵必须覆盖每一对在用条目' });
+  }
   if (cabinetIds.size !== itemIds.length) ctx.addIssue({ code: 'custom', path: ['itemIds'], message: '药箱条目编号不得重复' });
   for (const [index, cell] of riskMatrix.entries()) {
     const pairKey = JSON.stringify([...cell.itemIds].sort());
@@ -110,8 +121,125 @@ export const CabinetAuditReportSchema = AnalysisResultSchema.safeExtend({
 });
 export type CabinetAuditReport = z.infer<typeof CabinetAuditReportSchema>;
 
+export const CabinetAuditRequestSchema = z.strictObject({
+  profileId: EntityIdSchema,
+  profile: FamilyProfileSchema.optional(),
+  cabinet: z.array(CabinetItemSchema),
+  calculatedAt: TimestampSchema.optional(),
+}).superRefine(({ profileId, profile, cabinet }, ctx) => {
+  if (profile && profile.id !== profileId) {
+    ctx.addIssue({ code: 'custom', path: ['profile', 'id'], message: '成员档案必须与当前成员一致' });
+  }
+  const seenIds = new Set<string>();
+  for (const [index, item] of cabinet.entries()) {
+    if (item.profileId !== profileId) {
+      ctx.addIssue({ code: 'custom', path: ['cabinet', index, 'profileId'], message: '药箱条目必须属于当前成员' });
+    }
+    if (seenIds.has(item.id)) {
+      ctx.addIssue({ code: 'custom', path: ['cabinet', index, 'id'], message: '药箱条目编号不能重复' });
+    }
+    seenIds.add(item.id);
+  }
+});
+export type CabinetAuditRequest = z.infer<typeof CabinetAuditRequestSchema>;
+
+export const CabinetAuditResultSchema = CabinetAuditReportSchema.safeExtend({
+  warnings: z.array(NonBlankTextSchema),
+  versions: ReportVersionsSchema,
+});
+export type CabinetAuditResult = z.infer<typeof CabinetAuditResultSchema>;
+
+export const QuickCheckRequestSchema = z.strictObject({
+  profileId: EntityIdSchema,
+  source: z.enum(['MANUAL', 'IMAGE']),
+  candidateId: EntityIdSchema.optional(),
+  profile: FamilyProfileSchema.optional(),
+  calculatedAt: TimestampSchema.optional(),
+}).superRefine(({ profileId, profile }, ctx) => {
+  if (profile && profile.id !== profileId) {
+    ctx.addIssue({ code: 'custom', path: ['profile', 'id'], message: '成员档案必须与买前检查成员一致' });
+  }
+});
+export type QuickCheckRequest = z.infer<typeof QuickCheckRequestSchema>;
+
 export const QuickCheckResultSchema = AnalysisResultSchema.safeExtend({
   candidateId: EntityIdSchema,
   candidate: ConfirmedMedicationSchema,
+  warnings: z.array(NonBlankTextSchema).default([]),
 });
 export type QuickCheckResult = z.infer<typeof QuickCheckResultSchema>;
+
+export const SpacingRecommendationSchema = z.strictObject({
+  findingId: EntityIdSchema,
+  evidenceId: EvidenceIdSchema,
+  subject: NonBlankTextSchema,
+  itemIds: z.array(EntityIdSchema).min(1),
+  minimumGapHours: z.number().positive(),
+  morningNote: NonBlankTextSchema,
+  otherMedicationNote: NonBlankTextSchema,
+});
+export type SpacingRecommendation = z.infer<typeof SpacingRecommendationSchema>;
+
+export const HandoffShareFieldsSchema = z.strictObject({
+  includeAgeGroup: z.boolean().default(true),
+  includeSex: z.boolean().default(true),
+  includePregnancy: z.boolean().default(true),
+  includeBreastfeeding: z.boolean().default(true),
+  includeAllergies: z.boolean().default(true),
+  includeOrganFunction: z.boolean().default(true),
+  includeChronicConditions: z.boolean().default(true),
+  includeMedications: z.boolean().default(true),
+  includeUnknownGaps: z.boolean().default(true),
+  includeWarnings: z.boolean().default(true),
+});
+export type HandoffShareFields = z.infer<typeof HandoffShareFieldsSchema>;
+
+export const HandoffCardInputSchema = z.strictObject({
+  profile: FamilyProfileSchema,
+  cabinet: z.array(CabinetItemSchema),
+  analysis: AnalysisResultSchema.nullable(),
+  warnings: z.array(NonBlankTextSchema).default([]),
+  shareFields: HandoffShareFieldsSchema.optional(),
+  generatedAt: TimestampSchema.optional(),
+}).superRefine(({ profile, cabinet, analysis }, ctx) => {
+  for (const [index, item] of cabinet.entries()) {
+    if (item.profileId !== profile.id) {
+      ctx.addIssue({ code: 'custom', path: ['cabinet', index, 'profileId'], message: '药箱条目必须属于当前成员' });
+    }
+  }
+  if (analysis && analysis.report.profileId !== profile.id) {
+    ctx.addIssue({ code: 'custom', path: ['analysis', 'report', 'profileId'], message: '分析结果必须属于当前成员' });
+  }
+});
+export type HandoffCardInput = z.infer<typeof HandoffCardInputSchema>;
+
+export const HandoffRiskFindingSchema = z.strictObject({
+  id: EntityIdSchema,
+  level: RiskLevelSchema,
+  subject: NonBlankTextSchema,
+  reason: NonBlankTextSchema,
+  evidenceLines: z.array(NonBlankTextSchema),
+});
+export type HandoffRiskFinding = z.infer<typeof HandoffRiskFindingSchema>;
+
+export const HandoffCardSnapshotSchema = z.strictObject({
+  title: NonBlankTextSchema,
+  generatedAt: TimestampSchema,
+  calculatedAt: TimestampSchema.nullable(),
+  versions: ReportVersionsSchema.nullable(),
+  overallRisk: RiskLevelSchema.nullable(),
+  profileFields: z.array(z.strictObject({ label: NonBlankTextSchema, value: NonBlankTextSchema })),
+  medications: z.array(z.strictObject({
+    id: EntityIdSchema,
+    name: NonBlankTextSchema,
+    frequency: NonBlankTextSchema,
+    ingredients: z.array(NonBlankTextSchema).min(1),
+  })),
+  medicationsOmitted: z.boolean(),
+  risks: z.array(HandoffRiskFindingSchema),
+  unknownGaps: z.array(HandoffRiskFindingSchema),
+  warnings: z.array(NonBlankTextSchema),
+  excludedFields: z.array(NonBlankTextSchema),
+  disclaimers: z.array(NonBlankTextSchema).min(1),
+});
+export type HandoffCardSnapshot = z.infer<typeof HandoffCardSnapshotSchema>;

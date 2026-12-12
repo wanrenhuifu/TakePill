@@ -187,6 +187,13 @@ function itemLabel(item: CabinetItem): string {
 
 export type AddProfileRuleEvidence = (title: string, excerpt: string, reference: string) => string;
 
+// Food is not a structured cabinet category. Report this once per analysis, not as a guessed pair.
+export const FOOD_COVERAGE_WARNING = '药物与食物相互作用：UNKNOWN（本地规则未覆盖，无法判断）。';
+
+function historyNameKey(name: string): string {
+  return ingredientKey({ labelName: name, inn: null, rxcui: null, dosePerIntake: null });
+}
+
 /**
  * Deterministic profile rules. They run only when a FamilyProfile is supplied,
  * and an unanswered medical question is never treated as a negative answer.
@@ -197,9 +204,35 @@ export function evaluateProfileRules(
   addEvidence: AddProfileRuleEvidence,
 ): ConflictReport['findings'] {
   const findings: ConflictReport['findings'] = [];
+  const allergens = new Set(profile.allergies.status === 'REPORTED'
+    ? profile.allergies.entries.map(historyNameKey).filter(Boolean) : []);
   for (const item of items) {
     const keys = item.ingredients.map(ingredientKey).filter((key): key is string => Boolean(key));
     if (!keys.length) continue;
+    if (allergens.size) {
+      // Match whole confirmed names only, never a product, drug class, substring or bare RxCUI.
+      const matches = new Set<string>();
+      for (const { inn, labelName } of item.ingredients) {
+        for (const name of [inn, labelName]) {
+          if (!name) continue;
+          const key = historyNameKey(name);
+          if (allergens.has(key)) matches.add(key);
+        }
+      }
+      if (matches.size) {
+        const names = [...matches].join('、');
+        const evidenceId = addEvidence('已报告过敏史与成分重合',
+          `成员自报过敏史与已确认的活性成分名称归一化后完全匹配：${names}。仅核对名称，不判定过敏反应的严重程度。`,
+          'LOCAL_RULE:ALLERGY_INGREDIENT_MATCH');
+        findings.push({
+          id: `profile-rule-allergy-${item.id}`,
+          kind: 'ALLERGY',
+          itemIds: [item.id],
+          subject: `${itemLabel(item)} · 过敏史匹配：${names}`,
+          assessment: RiskAssessmentSchema.parse({ level: 'HIGH', reason: '已报告的过敏原与该条目成分重合，请尽快与医生或药师核对。', evidenceIds: [evidenceId] }),
+        });
+      }
+    }
     for (const rule of RULES) {
       if (!matchesDrug(keys, rule.drug)) continue;
       const status: ProfileStatus = profile[rule.field];
@@ -223,6 +256,18 @@ export function evaluateProfileRules(
         });
       }
     }
+  }
+  if (items.length && profile.chronicConditions.status === 'REPORTED') {
+    const evidenceId = addEvidence('基础病检查覆盖不足',
+      '档案中已报告基础病。本地规则未将自由填写的病史与药品建立对应关系，不能据此推断具体禁忌或排除风险。',
+      'LOCAL_RULE:REPORTED_CONDITIONS_NOT_COVERED');
+    findings.push({
+      id: 'profile-rule-reported-conditions',
+      kind: 'DRUG_CONDITION',
+      itemIds: items.map(({ id }) => id),
+      subject: '已报告基础病与用药的关系未核实',
+      assessment: RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'INSUFFICIENT_EVIDENCE', reason: '本地规则未覆盖所填基础病与用药的关系，请向医生或药师核对。', evidenceIds: [evidenceId] }),
+    });
   }
   return findings;
 }

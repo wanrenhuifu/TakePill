@@ -107,6 +107,16 @@ describe('member-scoped state', () => {
     expect(useAppStore.getState()).toMatchObject({ chat: [], storageError: null, loading: false });
   });
 
+  it('invalidates in-flight analysis when the current profile is edited', async () => {
+    vi.spyOn(repository.cabinet, 'list').mockResolvedValue([item]);
+    vi.spyOn(repository.chat, 'list').mockResolvedValue([message]);
+    await useAppStore.getState().selectProfile('a');
+    const epoch = useAppStore.getState().profileEpoch;
+    await useAppStore.getState().saveProfile({ ...first, allergies: { status: 'REPORTED', entries: ['示例成分'] } });
+    expect(useAppStore.getState().profileEpoch).toBeGreaterThan(epoch);
+    expect(useAppStore.getState()).toMatchObject({ activeProfileId: 'a', cabinet: [item], chat: [message], analysis: null, loading: false });
+  });
+
   it('reports member read errors and allows retry', async () => {
     vi.spyOn(repository.cabinet, 'list').mockRejectedValueOnce(new Error('read failed')).mockResolvedValue([item]);
     vi.spyOn(repository.chat, 'list').mockResolvedValue([message]);

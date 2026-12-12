@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:pages": "tsx scripts/public-pages.ts",
     "assets:prepare": "tsx scripts/copy-assets.ts",
     "build": "pnpm run assets:prepare && vite build && tsx scripts/build-pages.ts && tsx scripts/check-dist.ts",
     "dev": "pnpm run assets:prepare && vite",

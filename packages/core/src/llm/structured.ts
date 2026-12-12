@@ -167,7 +167,7 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
 
   public createToolModel(): import('../orchestration/bounded').ToolModel {
     const genericInput = zodSchema(z.record(z.string(), z.unknown()));
-    const tools = Object.fromEntries(['list_family_members', 'get_member_cabinet', 'lookup_drug_info', 'run_safety_check', 'propose_actions'].map((name) => [name, tool({
+    const tools = Object.fromEntries(['list_family_members', 'get_member_cabinet', 'lookup_drug_info', 'lookup_external_evidence', 'run_safety_check', 'propose_actions'].map((name) => [name, tool({
       description: `受限的 ${name} 工具；只返回参数回执，真实读取或入队由确定性编排器执行。`,
       inputSchema: genericInput,
       execute: async (args: unknown) => ({ tool: name, args }),

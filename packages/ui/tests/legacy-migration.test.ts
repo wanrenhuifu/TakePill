@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import Dexie from 'dexie';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GUEST_CHAT_OWNER } from '../src/storage/db';
-import { copyLegacyDatabase, type MigrationDatabase, type MigrationTable } from '../src/storage/legacy-migration';
+import { copyLegacyDatabase, LEGACY_DEMO_DB_NAME, LEGACY_LOCAL_DB_NAME, migrateLegacyStorage, readDemoSessionId, type MigrationDatabase, type MigrationTable } from '../src/storage/legacy-migration';
 
 type Row = Record<string, unknown>;
 
@@ -33,6 +34,26 @@ class FakeDatabase implements MigrationDatabase {
 }
 
 describe('legacy PillClear database migration', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not probe family data until the restored demo is exited', async () => {
+    const getItem = vi.fn().mockReturnValue('demo-member');
+    vi.stubGlobal('sessionStorage', { getItem });
+    const exists = vi.spyOn(Dexie, 'exists').mockResolvedValue(false);
+
+    await migrateLegacyStorage(readDemoSessionId() ? 'demo' : 'all');
+    expect(getItem).toHaveBeenCalledWith('takepill-action-demo');
+    expect(exists.mock.calls).toEqual([[LEGACY_DEMO_DB_NAME]]);
+
+    getItem.mockReturnValue(null);
+    exists.mockClear();
+    await migrateLegacyStorage(readDemoSessionId() ? 'demo' : 'all');
+    expect(exists.mock.calls).toEqual([[LEGACY_LOCAL_DB_NAME], [LEGACY_DEMO_DB_NAME]]);
+  });
+
   it('copies every store, remaps the old guest owner and deletes the legacy database', async () => {
     const legacy = new FakeDatabase();
     const target = new FakeDatabase();

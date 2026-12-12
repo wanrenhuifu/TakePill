@@ -87,6 +87,18 @@ describe('browser public HTTP', () => {
     expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: 'error', credentials: 'omit', headers: { Accept: 'application/json' } }));
   });
 
+  it('rejects non-JSON and stops oversized streams even without a declared size', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(2_000_001)); }, cancel });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('<html>'))
+      .mockResolvedValueOnce(new Response(stream, { headers: { 'Content-Type': 'application/json' } })));
+    const adapter = new BrowserHttpAdapter();
+    const request = { method: 'GET' as const, url: 'https://rxnav.nlm.nih.gov/REST/rxcui.json?name=aspirin', timeoutMs: 500 };
+    await expect(adapter.request(request)).rejects.toThrow('JSON');
+    await expect(adapter.request(request)).rejects.toThrow('大小限制');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('rejects same-origin proxy routes, arbitrary destinations and POSTs before fetching', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
@@ -96,5 +108,26 @@ describe('browser public HTTP', () => {
     }
     await expect(adapter.request({ method: 'POST', url: 'https://api.fda.gov/drug/label.json', timeoutMs: 500 })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('allows approved MedlinePlus and LactMed read-only endpoints while blocking unapproved paths', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(Response.json({ ok: true })));
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new BrowserHttpAdapter();
+    await expect(adapter.request({
+      method: 'GET',
+      url: 'https://connect.medlineplus.gov/service?mainSearchCriteria.v.c=1191&knowledgeResponseType=application/json',
+      timeoutMs: 500,
+    })).resolves.toMatchObject({ status: 200 });
+    await expect(adapter.request({
+      method: 'GET',
+      url: 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=books&term=ibuprofen&retmode=json',
+      timeoutMs: 500,
+    })).resolves.toMatchObject({ status: 200 });
+    await expect(adapter.request({
+      method: 'GET',
+      url: 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=books&id=1',
+      timeoutMs: 500,
+    })).rejects.toThrow('仅支持已知公共药学数据源');
   });
 });

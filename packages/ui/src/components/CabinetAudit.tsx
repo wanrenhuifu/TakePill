@@ -1,12 +1,14 @@
-import type { RiskLevel } from '@takepill/shared';
+import { MANDATORY_DISCLAIMER } from '@takepill/core/browser';
+import type { CabinetAuditResult, EvidencePack, RiskLevel } from '@takepill/shared';
 import { riskLabel, type UiAnalysis } from '../state/useAppStore';
 import { RiskBadge } from './RiskBadge';
 
 interface CabinetAuditProps {
-  analysis: UiAnalysis | null;
+  analysis: UiAnalysis | CabinetAuditResult | null;
   onAdd: () => void;
   onDemo?: () => void;
   onDiscuss?: (text: string) => void;
+  itemNames?: ReadonlyMap<string, string>;
 }
 
 type Finding = UiAnalysis['report']['findings'][number];
@@ -16,6 +18,33 @@ const pairKinds = new Set<Finding['kind']>(['DRUG_DRUG', 'DRUG_SUPPLEMENT', 'DUP
 function isPairFinding(finding: Finding): boolean {
   const [first, second] = finding.itemIds;
   return finding.itemIds.length === 2 && first !== second && pairKinds.has(finding.kind);
+}
+
+export function ReportEvidence({ evidence, disclaimers = [] }: { evidence: EvidencePack; disclaimers?: readonly string[] }) {
+  const notices = new Set([MANDATORY_DISCLAIMER, ...disclaimers]);
+  for (const item of evidence.items) {
+    if (item.source === 'OPENFDA_FAERS') notices.add(item.limitation);
+  }
+  return <>
+    {evidence.items.length > 0 ? (
+      <details className="pc-details" style={{ overflowWrap: 'anywhere' }}>
+        <summary>证据详情（{evidence.items.length} 条）</summary>
+        <p className="muted">请按编号核对每项结论。未被引用的资料仅供参考。</p>
+        {evidence.items.map(item => (
+          <article key={item.id}>
+            <strong>[{item.id}] {item.title} · {item.source} · {item.sourceReference}</strong>
+            <p>{item.excerpt}</p>
+            {item.retrievedAt && <p>获取时间：<time dateTime={item.retrievedAt}>{item.retrievedAt}</time></p>}
+            {item.url && <p>来源网址：{item.url}</p>}
+          </article>
+        ))}
+      </details>
+    ) : <p className="muted">本次结果没有可查看的证据。</p>}
+    <div className="muted">
+      <strong>免责声明：未知不是安全。</strong>
+      {[...notices].map(text => <p key={text}>{text}</p>)}
+    </div>
+  </>;
 }
 
 function FindingCard({ finding, onDiscuss }: { finding: Finding; onDiscuss?: CabinetAuditProps['onDiscuss'] }) {
@@ -38,7 +67,7 @@ function FindingCard({ finding, onDiscuss }: { finding: Finding; onDiscuss?: Cab
   );
 }
 
-export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAuditProps) {
+export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames }: CabinetAuditProps) {
   if (!analysis) {
     return (
       <section className="empty-state">
@@ -62,6 +91,8 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
   }
 
   const { report, evidence, warnings } = analysis;
+  const riskMatrix = 'riskMatrix' in analysis ? analysis.riskMatrix : [];
+  const versions = 'versions' in analysis ? analysis.versions : report.versions;
   const pairsByRisk = new Map<RiskLevel, Finding[]>();
   const otherFindings: Finding[] = [];
   for (const finding of report.findings) {
@@ -80,7 +111,10 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
       <section className="audit-overview" aria-label="药箱体检总览">
         <div className="audit-overview-head">
           <div>
-            <p className="kicker">本地确定性检查 · {calculatedAt}</p>
+            <p className="kicker">
+              本地确定性检查 · {calculatedAt}
+              {versions ? ` · 规则 ${versions.ruleVersion} · 药库 ${versions.databaseVersion}` : ''}
+            </p>
             <h2>当前成员药箱风险总览</h2>
           </div>
           <RiskBadge level={report.overallRisk} />
@@ -92,6 +126,24 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
           <div><dt>证据块</dt><dd>{evidence.items.length}</dd></div>
         </dl>
       </section>
+
+      {riskMatrix.length > 0 && (
+        <details className="pc-details audit-section">
+          <summary>配对风险矩阵（共 {riskMatrix.length} 组配对）</summary>
+          <ul className="matrix-list">
+            {riskMatrix.map((cell) => {
+              const left = itemNames?.get(cell.itemIds[0]) ?? cell.itemIds[0];
+              const right = itemNames?.get(cell.itemIds[1]) ?? cell.itemIds[1];
+              return (
+                <li key={cell.itemIds.join('::')} className="matrix-row">
+                  <RiskBadge level={cell.assessment.level} />
+                  <span><strong>{left} + {right}</strong>：{cell.assessment.reason} {cell.assessment.evidenceIds.map(id => `[${id}]`).join(' ')}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
 
       <section className="audit-section">
         <div className="panel-heading">
@@ -142,6 +194,7 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
                 {dose.total
                   ? `${dose.total.amount} ${dose.total.unit} / ${dose.limit?.amount ?? '—'} ${dose.limit?.unit ?? ''}`
                   : dose.status === 'UNKNOWN' ? dose.reason : '剂量结果不可用'}
+                {' '}{dose.evidenceIds.map(id => `[${id}]`).join(' ')}
               </small>
             </div>
           );
@@ -151,9 +204,10 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss }: CabinetAudi
       {warnings.length > 0 && (
         <div className="warning-card" role="status">
           <strong>需要留意</strong>
-          {warnings.map((warning) => <p key={warning}>{warning}</p>)}
+          {warnings.map((warning, index) => <p key={index}>{warning}</p>)}
         </div>
       )}
+      <ReportEvidence evidence={evidence} />
     </section>
   );
 }
