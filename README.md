@@ -2,7 +2,7 @@
 
 TakePill 是面向个人和家庭的本地优先用药安全排查工具。默认打开聊天（Chat-first），左栏切换药箱、买前检查和家庭档案。
 
-**在线演示**：<https://takepill.pages.dev>
+**[非商业在线演示](https://takepill.pages.dev)** 与本机版分开构建。在线药库只含 DDInter 2.0，不包含 iDISK。未收录或未查到不代表安全。
 
 六步状态机按顺序执行：前置红线 → 提取与人工确认 → 补齐关键信息 → 本地冲突与剂量计算 → 基于证据解释 → 后置校验。安全判定由本地规则和 `sql.js` 药库完成，浏览器加载并解压 `takepill.db.gz`。模型可以识别、整理或解释，但不能决定风险等级，也不能静默写入；管理操作先生成拟议式确认卡，经用户点击确认才会写入本地药箱或档案。
 
@@ -10,13 +10,15 @@ TakePill 是面向个人和家庭的本地优先用药安全排查工具。默�
 
 ## 当前能力
 
-- **药箱与体检**：成员药箱增删改后自动重算四级风险（HIGH 红 / MODERATE 黄 / LOW_SAFE 绿 / UNKNOWN 灰）和同成分日剂量条；未知不会被显示为安全。
-- **买前查一查**：候选药与当前药箱做一次性核对，不写入正式药箱；确认后才可转入。
-- **安全问答**：默认打开新对话，展示六步处理进度、人工确认、快捷追问及带证据编号的本地结果。桌面可折叠左栏、手机左上角菜单可切换成员、按成员保存的历史对话，以及药箱、买前检查和档案管理整页。
-- **拟议式操作**：建档、入药箱、改剂量、删记录和导出 `.ics` 都由模型生成草稿，用户逐项核对并点击「确认执行」后才写入本地 Dexie；支持撤销卡片和刷新后只读。
-- **免 Key Demo**：内置感冒药叠加、他汀 + 红曲米、冷门成分灰灯和私自停药红线四个剧本，使用真实本地引擎。
+- **药箱与体检**：成员药箱增删改后自动重算四级风险（HIGH 红 / MODERATE 黄 / LOW_SAFE 绿 / UNKNOWN 灰）、全药箱配对风险矩阵、同成分日剂量条，并记录计算时间、规则版本（`ruleVersion`）与药库版本（`databaseVersion`）；仅在年龄、孕哺及肝肾状态适用时核对一般成人参考值；缺少档案不默认为健康成人。已报告过敏原与成分明确重合会提示风险，缺少基础病或食物关系规则会列出覆盖缺口。单次上限为 50 条未停用记录、100 项成分，超过时不出具完整报告；未知不会被显示为安全。
+- **买前查一查**：候选药与当前成员药箱做一次性隔离核对，不写入正式药箱；正式模式下转入药箱先生成拟议操作卡，经用户明确确认后才写入。
+- **错峰服药与就医一页纸**：仅在结构化发现附带明确时间依据时生成错峰参考，不凭空编造间隔小时数；就医交接支持导出前筛选隐藏隐私字段，展示未知项与数据缺口、规则/药库版本及免责声明，并可打印或导出 PNG。
+- **安全问答与受限编排**：默认打开新对话，展示六步处理进度、人工确认、快捷追问、工具编排轨迹及带证据编号的本地结果。配置主模型并经单次确认后，可在有限步数与白名单 Zod 工具约束下辅助梳理草案；普通问答在人工确认标准成分名后可另行授权，仅向已批准公共药源（RxNorm / openFDA / DailyMed / NIH DSLD / MedlinePlus / 哺乳期相关的 LactMed）或自配置只读 Streamable HTTP MCP 查询标准药名/成分证据（不附带成员档案、过敏史或对话历史；超时或失败自动降级回本地结果）。
+- **记录、日程和备份**：模型及买前转入只生成待确认记录。确认前可取消；执行后可编辑药箱记录，不能把取消待确认卡当成执行后的整批撤销。高风险或资料不足不阻止如实记录，但不代表可用药。日历首次导出和重新下载必须复查当前在用药、用量、频次及适用风险；当前药库没有已验证的绿灯正例，不承诺可导出真实日程。演示不能生成真实日历。
+- **本机数据**：成员管理可导出明文 JSON（仅档案与药箱，不含密钥、聊天或提案）。请妥善保管，恢复会替换现有档案和药箱，并清除聊天和提案。旧记录缺少的新字段保留未知，未标记停用时仍纳入核对。
+- **免 Key Demo**：内置感冒药叠加、他汀 + 红曲米、冷门成分灰灯和私自停药红线四个剧本，使用真实确定性规则与隔离的演示空间。
 - **隐私**：家庭档案、药箱、聊天和 API Key 只保存在浏览器 IndexedDB。模型请求默认由浏览器直连；可选开启同源无状态代理，服务端不记录请求、响应或密钥。
-- **大型药库加速**：构建输出 `takepill.db.gz`（约 5.7 MiB），浏览器用原生 `DecompressionStream('gzip')` 解压后交给 sql.js。
+- **可追溯药库**：构建输出 `takepill.db`、`takepill.db.gz`（约 5.7 MiB）和 `packages/core/assets/takepill.manifest.json`（含来源版本、许可、数量与 SHA-256 校验和），浏览器用原生 `DecompressionStream('gzip')` 解压后交给 `sql.js`。
 
 ## 技术栈
 
@@ -35,21 +37,21 @@ pnpm install
 pnpm --filter web-edge dev
 ```
 
-Web 开发和生产构建直接读取 `packages/core/assets/takepill.db.gz`，不需要原始 CSV 或数据清洗。全仓测试和评测还会读取本地未压缩的 `.db`；若只有 gzip，可在仓库根目录用 Node 解压：
+Web 开发和本地生产构建需同时具备 `packages/core/assets/takepill.db.gz` 和匹配的 `takepill.manifest.json`，不需要原始 CSV。全仓测试和评测还会读取本地未压缩的 `.db`；若只有 gzip，可在仓库根目录用 Node 解压：
 
 ```bash
 node -e "const fs=require('node:fs'),z=require('node:zlib'),p='packages/core/assets/takepill.db';fs.writeFileSync(p,z.gunzipSync(fs.readFileSync(p+'.gz')),{flag:'wx'})"
 ```
 
-该命令不会覆盖已有 `.db`。从原始数据更新药库是单独的维护步骤：按上游条款取得 CSV 放入本地 `fixtures/`，再运行 `pnpm --filter @takepill/build-db run build`；不要把原始文件提交回仓库。
+该命令不会覆盖已有 `.db`。从原始资料更新药库是单独的维护步骤：按上游条款取得 CSV 放在本地 `fixtures/`，指定全新输出路径，例如 `pnpm --filter @takepill/build-db run build D:/Temp/takepill-new/takepill.db`。固定 `TAKEPILL_DB_BUILT_AT` 可复现同一构建。下载或发布日期不以文件修改时间代替；未核实则标为未知。不得提交原始文件。检查清单、来源与版本后才能替换使用，保留上一版三件套以便回滚。副本不一致时先隔离损坏副本，再从经过核验的核心产物恢复，不自动覆盖原件。
 
-### Cloudflare Pages
+### 本地生产预览与分发限制
 
-Pages 项目从仓库根目录构建：构建命令 `pnpm --filter web-edge build`，输出目录 `apps/web-edge/dist`。按根 `package.json` 固定的 pnpm 版本安装依赖，并使用兼容该版本的 Node（例如 Node 24 LTS）。上线分支必须同时包含 Pages 构建脚本和 `packages/core/assets/takepill.db.gz`；云端不需要原始 CSV。
+本机版使用 DDInter 和 iDISK 混合药库。默认本地构建；指定非本地 `TAKEPILL_DISTRIBUTION` 或识别到 Pages / Vercel 托管构建标志时拒绝打包。该保护不能阻止手动上传；**不要把本地 dist 上传到公开站点**。须先完成实际捆绑数据逐来源许可核对，改用获准再分发的产物并另行验收。
 
-`_worker.js` 是 Pages 接口入口，`_routes.json` 只把 `/health` 和 `/api/*` 交给它；页面、WASM 和压缩药库由静态托管直接提供。`apps/web-edge/wrangler.jsonc` 是原有 Workers 配置，不是 Pages 的构建配置。可在仓库根目录用 `wrangler pages dev apps/web-edge/dist` 本地模拟。公开发布前请按下方数据来源与许可核对再分发条件；DDInter 数据不可用于商业发布，除非另获授权。
+公开演示使用独立命令 `pnpm --filter web-edge build:pages`。它只读取已核对的八份 DDInter 原始 CSV，从空库构建并校验 1,939 个实体、160,235 条关系及演示样例，生成来源清单和开源许可。仅可使用命令成功后打印的 `verifiedOutput` 子目录，禁止上传父目录或本地版 `apps/web-edge/dist`。Cloudflare Pages 项目 takepill 使用 Direct Upload，生产分支 main。线上补充剂示例为华法林与 Omega-3；原本的他汀与红曲米组合缺少 iDISK 时保留未知。改编的 DDInter 数据按[原条款](https://ddinter2.scbdd.com/terms/)与 CC BY-NC-SA 4.0 非商业共享。
 
-生产构建与 Vite 本地预览：
+本地预览：
 
 ```bash
 pnpm --filter web-edge build
@@ -59,6 +61,7 @@ pnpm --filter web-edge exec vite preview --host 127.0.0.1 --port 4177
 ## 验收
 
 ```bash
+pnpm --filter @takepill/build-db run verify
 pnpm -r typecheck
 pnpm -r test
 pnpm --filter evals run eval:deterministic
@@ -66,6 +69,27 @@ pnpm --filter web-edge build
 ```
 
 确定性评测共 25 题：剂量 5、DDInter 相互作用 6、补充剂 4、防误判边界 3、未知数据 3、红线拦截 4。最近一次本地运行 **25/25 通过**，不调用外部模型。药库未收录并不等于安全；本次评测没有真实药库绿灯正例。
+
+### 2026-12-12 本地验收记录
+
+每行依次单独运行以下三条完整命令。模块检查通过不代表已获发布许可。
+
+| 模块 | `pnpm -r typecheck` | `pnpm -r test` | `pnpm --filter evals run eval:deterministic` |
+| --- | --- | --- | --- |
+| C1 受限工具与外部证据 | 通过 | 309/309 | 25/25 |
+| C2 安全问答 | 通过 | 309/309 | 25/25 |
+| C3 成员档案 | 通过 | 312/312 | 25/25 |
+| C4 药箱体检 | 通过 | 315/315 | 25/25 |
+| C5 买前检查 | 通过 | 315/315 | 25/25 |
+| C6 错峰与日程 | 通过 | 315/315 | 25/25 |
+| C7 就医摘要 | 通过 | 315/315 | 25/25 |
+| C8 隔离演示 | 通过 | 315/315 | 25/25 |
+
+Web 整合后重新执行以上三项（类型通过、320/320、25/25）与 `pnpm --filter web-edge build`，均通过。使用规则 `2026.12-m1b.2` 和本地旧库 `db-v2-a3f05ef4f97f`（来源日期待核实）。隔离重建两次的 `db-v2-4fb202a1b111` 逐字节相同，未替换现用库。确定性用例明确提供虚构成人资料；三条补充剂用例改为药物与补充剂关系，风险等级、证据和来源断言未降低。
+
+本机浏览器用虚构资料验证建档、切换隔离、手动录入、买前取消和确认转入、四个演示、提案取消/确认及刷新、390px 窄屏药箱、就医预览隐藏药箱、PNG 与 JSON 备份下载事件。另用本地模拟首次药库请求返回 HTTP 503，实测页面提示失败并禁用检查，重试后可再完成复方高危演示。错峰页面已验证无依据不显示时长，有依据的正例由自动化覆盖。未完成真实外部服务、文件恢复、打印、完整辅助技术、临床及第三方许可验收。Web 整体仍待人工确认，未进入多端开发。
+
+### 历史模型评测
 
 2026-11-28 使用 DeepSeek 官方接口与 `deepseek-v4-pro` 跑过一次双轨评测（题集 v2，两条轨道各 25 题），报告见 [`evals/reports/latest-report.md`](evals/reports/latest-report.md)。密钥只通过环境变量传入，未写入仓库；本次仍只读本地药库，没有接入真实 MCP。
 
@@ -105,6 +129,7 @@ fixtures          真实数据样本（见下）
 
 - 本地药库覆盖有限；未收录成分固定为 `UNKNOWN` 灰灯，不能据此判断安全。
 - 默认仅内置对乙酰氨基酚成人日上限等少量剂量阈值。
-- 真实 DeepSeek 双轨评测与 Cloudflare Pages 部署已在本地手动跑通，但未纳入 CI；真实 MCP、iOS/Android/Windows 日历导入仍未验证。
+- 真实 DeepSeek 双轨评测与 Cloudflare Pages 部署已在本地手动跑通，但未纳入 CI；真实外部 MCP 服务尚未在生产宿主实测（当前仅有协议与 Mock 单元测试），CLI、Electron 桌面与 Android 客户端仍在规划中，iOS/Android/Windows 日历导入仍未验证。
+- 当前 Web 版按联网使用设计，不承诺完整离线 PWA 运行或离线访问在线外部数据源（未配置模型 Key 时，仍可纯手动录入并运行本地药库确定性检查）。
 - 代理默认关闭且只允许内置的已知模型主机与固定端点；自定义或本地模型请直连，代理不接受通过请求头或环境变量扩展白名单。
 - 本项目不是医疗器械，不提供诊断、处方或急救建议。
