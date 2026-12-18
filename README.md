@@ -103,7 +103,7 @@ TakePill Agent 套件采用**开发仓库与用户工作区分离**的工程系�
 - **11 个本地 MCP 工具（`takepill_*`）**：
   - 只读（9 个）：`takepill_status`、`takepill_pre_guardrail`、`takepill_lookup_drug`、`takepill_audit_cabinet`（附带确定性 `markdown` 供原样归档至 `reports/`）、`takepill_quick_check`、`takepill_derive_spacing`、`takepill_build_handoff`（附带 `markdown` 供归档至 `handoffs/`）、`takepill_render_cabinet_view`、`takepill_run_demo`
   - 两步写（2 个，与 Web 版 `LocalWorkspaceBackupSchema` JSON 互通）：`takepill_workspace_preview_patch`（返回 diff、风险变化与一次性 `confirmationToken`，不写盘）→ 经用户明确同意后由 `takepill_workspace_apply_patch`（校验 token、磁盘 SHA-256 与 `userConfirmed: true`，写 `.bak` 备份后原子替换，并在配置 `TAKEPILL_SUMMARY_VIEW_PATH` 时自动刷新 `views/family-cabinet.md`）
-- **4 个跨宿主 Skills 与全权工作台前门**：`takepill-safety-check`（含 `inbox/` 批量药盒识图与 `reports/` 归档）、`takepill-cabinet-manager`、`takepill-doctor-handoff`、`takepill-build-db`，配合根目录 `agent-kit/workspace/AGENTS.md`（不重复放在插件 `rules/` 下，避免 Antigravity 重复注入）。
+- **4 个跨宿主 Skills 与全权工作台前门**：`takepill-safety-check`（含 `inbox/` 批量药盒识图与 `reports/` 归档）、`takepill-cabinet-manager`、`takepill-doctor-handoff`、`takepill-build-db`（含“按需引导用户同意后从上游下载并本机重建 iDISK 2.0”的流程，当前需在源码仓库用 8 份 DDInter + 2 份 iDISK 全量重打），配合根目录 `agent-kit/workspace/AGENTS.md`（不重复放在插件 `rules/` 下，避免 Antigravity 重复注入）。
 - **构建与初始化独立工作区**（目标目录必须位于本仓库之外；不写入 `~/.gemini`）：
 
 ```bash
@@ -150,7 +150,7 @@ fixtures          真实数据样本（见下）
 - **[DDInter 2.0](https://ddinter2.scbdd.com/)**（中南大学湘雅药学院）：本地药库使用其药物相互作用数据。该部分按 [CC BY-NC-SA 4.0（署名－非商业性使用－相同方式共享）](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。再分发须保留来源、署名和许可链接，注明已做字段清洗、关系表重组与 SQLite/GZIP 打包，且对改编的 DDInter 数据采用相同许可；商业使用须另获授权。
 - **[iDISK 2.0](https://github.com/houyurain/iDISK2.0)**（Integrated Dietary Supplement Knowledgebase）：Yu Hou、Jeffrey R. Bishop、Hongfang Liu、Rui Zhang。请引用 *Improving Dietary Supplement Information Retrieval: Development of a Retrieval-Augmented Generation System With Large Language Models*, J Med Internet Res. 2025;27:e67677。本项目从 `DSI.csv` 和 `dsi_d.csv` 提取补充剂成分及药物关系，保留来源标签。上游仓库标有 [Apache License 2.0](https://github.com/houyurain/iDISK2.0/blob/main/LICENSE)；其数据还汇集 NIH DSLD、加拿大 LNHPD 和 Memorial Sloan Kettering Cancer Center（MSKCC）等第三方来源。再分发时保留适用的上游许可、署名、来源和修改说明；仓库许可不能替代第三方材料本身的授权，尤其不要把证据文字当成可自由再分发。
 
-**分发边界：** 本项目不将 DDInter 的许可套用到 iDISK 或其他来源，也不把药库压成 `.gz` 视为取得授权。本地提交不等于公开发布；这份混合药库不用于商业发布，公开非商业演示或再分发前也应核对所含第三方材料的条款。原始 CSV 仅保留在本地，不在当前版本跟踪；旧 Git 历史不因这次移除而改变。
+**分发边界：** 本项目不将 DDInter 的许可套用到 iDISK 或其他来源，也不把药库压成 `.gz` 视为取得授权。本地提交不等于公开发布；这份混合药库不用于商业发布，公开非商业演示或再分发前也应核对所含第三方材料的条款。若用户希望在自己电脑上补充 iDISK 2.0 数据，可在工作区直接指挥 Agent 按 [`agent-kit/skills/takepill-build-db/SKILL.md`](agent-kit/skills/takepill-build-db/SKILL.md) 流程执行：Agent 会先提示上游条款与“仅限本机自用、不得再分发”边界，获用户明确同意后再协助从上游获取并本机全量重建。原始 CSV 仅保留在本地，不在当前版本跟踪；旧 Git 历史不因这次移除而改变。
 - **NIH openFDA / DailyMed / RxNorm / MedlinePlus / DSLD**：在线公开药学资料；具体接口返回由其各自条款约束。
 - 本地日剂量规则、孕期/哺乳期/肝肾功能规则和红线规则为项目内置的保守规则，并非完整临床指南。
 

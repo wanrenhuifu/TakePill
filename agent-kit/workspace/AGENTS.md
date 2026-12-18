@@ -14,7 +14,7 @@
 - **查药 / 买前核对 / 拖入或 `inbox/` 药盒照片 / 错峰 / 演示** → `.agents/plugins/takepill/skills/takepill-safety-check/SKILL.md`
 - **建档 / 记药 / 改剂量 / 停药 / 删条目 / 导入 Web 备份** → `.agents/plugins/takepill/skills/takepill-cabinet-manager/SKILL.md`
 - **复诊 / 生成就医一页纸 / 隐藏隐私字段** → `.agents/plugins/takepill/skills/takepill-doctor-handoff/SKILL.md`
-- **药库缺失 / 校验和不匹配 / 更新本地药库** → `.agents/plugins/takepill/skills/takepill-build-db/SKILL.md`
+- **药库缺失 / 校验和不匹配 / 更新本地药库 / 下载或接入 iDISK 补充剂数据** → `.agents/plugins/takepill/skills/takepill-build-db/SKILL.md`
 
 ## 不可破坏的安全红线
 
@@ -25,6 +25,7 @@
 5. **严禁直接手改数据文件与视图**：**不得**直接编辑或用写文件工具覆盖 `data/workspace.json` 或 `views/family-cabinet.md`。所有成员与药箱变更必须走两步确认：`takepill_workspace_preview_patch` → 展示 `diff` 与风险变化 → 等待用户本轮明确同意 → `takepill_workspace_apply_patch`（自动生成 `.bak` 备份并同步刷新 `views/family-cabinet.md`）。
 6. **区分“如实记录”与“推荐服用”**：高风险或未知组合不阻止用户如实记进药箱，但必须附带明确提醒：记录不代表可以使用或推荐搭配。
 7. **绝不落盘密钥**：禁止在本工作区任何文件中写入 API Key、Token 或模型凭据。
+8. **外部药库先告知同意再下载**：当用户希望下载或接入 iDISK 2.0 / DDInter 2.0 等上游数据时，必须先按 `takepill-build-db` 说明官方上游来源、第三方版权与“混合库仅限本机自用、不得再分发”边界，停下来等待用户明确同意后再行动；严禁静默下载、绕过条款确认/登录/验证码，或将原始 CSV、混合药库复制到本工作区。
 
 ## 工作区目录与归档规范
 
