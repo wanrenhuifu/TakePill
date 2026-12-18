@@ -1,6 +1,7 @@
 packages:
   - 'packages/*'
   - 'apps/web-edge'
+  - 'apps/mcp-server'
   - 'scripts/build-db'
   - 'evals'
 allowBuilds:

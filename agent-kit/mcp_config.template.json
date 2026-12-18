@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "takepill-safety": {
+      "command": "node",
+      "args": ["__SERVER_PATH__"],
+      "env": {
+        "TAKEPILL_DB_PATH": "__DB_PATH__"
+      }
+    }
+  }
+}

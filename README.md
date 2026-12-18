@@ -94,7 +94,24 @@ Web 整合后重新执行以上三项（类型通过、320/320、25/25）与 `pn
 - **浏览器端到端补充验证（2026-12-17）**：使用内置浏览器子代理在本地生产预览（`http://127.0.0.1:4177`，规则 `2026.12-m1b.2`、药库 `db-v2-a3f05ef4f97f`）以虚构资料依次验证：建档、药箱复方对乙酰氨基酚超量高风险（4500 mg / 4000 mg）与证据/免责声明展示、买前检查取消不写入、操作提案取消与确认及刷新持久化、就医一页纸隐私筛选（隐藏过敏史与在服清单）及 PNG 下载、损坏备份 JSON 恢复失败拦截并保留原数据，测试后已清理虚构档案。随后修复就医一页纸弹窗预览未显示「已排除分享字段」汇总行的文案差异。
 - **全仓回归复跑（2026-12-18）**：`pnpm -r typecheck` 通过、`pnpm -r test` **321/321** 通过（`shared` 52、`core` 128、`ui` 89、`evals` 15、`web-edge` 29、`build-db` 8；其中 `web-edge` 与 `build-db` 使用系统临时目录硬链接测试，在沙盒外运行通过）、`pnpm --filter evals run eval:deterministic` **25/25** 通过、`pnpm --filter web-edge build` 通过。
 - **未验证与合规边界**：内置浏览器子代理实测不替代驾驶员本人亲手操作验收、临床专家审阅或第三方许可审阅；药库 503 拦截（本次浏览器工具不支持请求拦截，2026-12-12 曾实测）、合法备份导入恢复、原生打印、完整辅助技术、各系统日历 `.ics` 导入、真实外部公共药源/MCP 与 12-12 改动后的 `eval:llm` 均仍未验证。
-- **阶段决定（2026-12-18）**：驾驶员确认移除 CLI 目标，在保留上述未验证边界的前提下放行进入 M2，按顺序推进 Windows Electron 桌面端、Android Capacitor 移动端。
+- **阶段决定（2026-12-18）**：先移除 CLI 目标，随后决定不再继续叠加 Electron/Android 原生壳，M2 正式转向 **TakePill Agent 套件（`apps/mcp-server` 本地 `stdio` MCP Server + `agent-kit/` 跨宿主 Skills）**；`apps/web-edge` 作为图形工作台与演示站冻结维护，Windows Electron 与 Android Capacitor 冻结为远期规划（暂无排期）。
+
+### Agent 套件（M2）
+
+TakePill Agent 套件把本地确定性安全引擎与只读 `sql.js` 药库包装为可被 Antigravity、Claude Code、Codex 等宿主调用的标准 `stdio` MCP 服务（`apps/mcp-server`）与精简技能包（`agent-kit/`），不捆绑混合药库、不管理 API Key、也不自建聊天 UI。详见 [`agent-kit/README.md`](agent-kit/README.md)。
+
+- **10 个本地 MCP 工具（`takepill_*`）**：
+  - 只读：`takepill_status`、`takepill_pre_guardrail`、`takepill_lookup_drug`、`takepill_audit_cabinet`、`takepill_quick_check`、`takepill_derive_spacing`、`takepill_build_handoff`、`takepill_run_demo`
+  - 两步写（与 Web 版 `LocalWorkspaceBackupSchema` JSON 互通）：`takepill_workspace_preview_patch`（返回 diff 与一次性 `confirmationToken`，不写盘）→ 经用户明确同意后由 `takepill_workspace_apply_patch`（校验 token、磁盘 SHA-256 与 `userConfirmed: true`，写 `.bak` 备份后原子替换）
+- **4 个跨宿主 Skills 与极简路由规则**：`takepill-safety-check`、`takepill-cabinet-manager`、`takepill-doctor-handoff`、`takepill-build-db` 与 15 行内触发规则 `agent-kit/rules/AGENTS.md`。
+- **构建与本机手动安装到 Antigravity**（本仓库默认不自动写入 `~/.gemini`）：
+
+```bash
+pnpm --filter @takepill/mcp-server build
+node scripts/install-antigravity.mjs
+```
+
+> **隐私与药库许可边界**：通过 Agent 套件查药时，你提交给宿主的药名、图片与药箱内容会经过你所选 Agent 宿主的模型服务，不再等同于离线零外发沙盒。`apps/mcp-server/dist/` 与 `agent-kit/` 不包含 `takepill.db*`；混合药库（DDInter 2.0 + iDISK 2.0）仅限本机自建使用，不得公开或商业再分发。
 
 ### 历史模型评测
 
@@ -117,8 +134,10 @@ Web 整合后重新执行以上三项（类型通过、320/320、25/25）与 `pn
 packages/shared   Zod 契约、风险枚举、平台适配器接口
 packages/core     确定性引擎、护栏、FSM、模型适配、MCP、.ics 生成
 packages/ui       React 界面、Dexie 本地存储、拟议确认卡
-apps/web-edge     Vite PWA、Hono 无状态路由、部署配置
-scripts/build-db  CSV 清洗与 SQLite/gzip 构建
+apps/web-edge     Vite PWA、Hono 无状态路由、部署配置（维护冻结）
+apps/mcp-server   本地 stdio MCP Server（@takepill/mcp-server，不含药库）
+agent-kit         跨宿主 Skills、极简路由规则与 Antigravity 插件清单
+scripts           build-db（CSV 清洗与 SQLite/gzip 构建）及 install-antigravity.mjs
 evals             25 条确定性评测与双轨 LLM 评测
 fixtures          真实数据样本（见下）
 ```
@@ -136,7 +155,7 @@ fixtures          真实数据样本（见下）
 
 - 本地药库覆盖有限；未收录成分固定为 `UNKNOWN` 灰灯，不能据此判断安全。
 - 默认仅内置对乙酰氨基酚成人日上限等少量剂量阈值。
-- 真实 DeepSeek 双轨评测与 Cloudflare Pages 部署已在本地手动跑通，但未纳入 CI；真实外部 MCP 服务尚未在生产宿主实测（当前仅有协议与 Mock 单元测试），Electron 桌面与 Android 客户端仍在规划中（已移除 CLI 目标），iOS/Android/Windows 日历导入仍未验证。
+- 真实 DeepSeek 双轨评测与 Cloudflare Pages 部署已在本地手动跑通，但未纳入 CI；真实外部 MCP 服务尚未在生产宿主实测（当前仅有协议与 Mock 单元测试），Agent 套件尚未在真实 Antigravity / Claude Code / Codex 宿主中启用实测，Electron 桌面与 Android 客户端已冻结为远期规划（已移除 CLI 目标），iOS/Android/Windows 日历导入仍未验证。
 - 当前 Web 版按联网使用设计，不承诺完整离线 PWA 运行或离线访问在线外部数据源（未配置模型 Key 时，仍可纯手动录入并运行本地药库确定性检查）。
 - 代理默认关闭且只允许内置的已知模型主机与固定端点；自定义或本地模型请直连，代理不接受通过请求头或环境变量扩展白名单。
 - 本项目不是医疗器械，不提供诊断、处方或急救建议。
