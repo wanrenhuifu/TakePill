@@ -5,10 +5,12 @@ import { riskLabel, type UiAnalysis } from '../state/useAppStore';
 import { downloadHandoffPng, printHandoff, type HandoffDocument } from './handoffExport';
 import { RiskBadge } from './RiskBadge';
 
-interface HandoffCardProps {
+export interface HandoffCardProps {
   profile?: FamilyProfile;
   analysis: UiAnalysis | null;
   cabinet: readonly CabinetItem[];
+  initialShareFields?: Partial<HandoffShareFields>;
+  onPrint?: (document: HandoffDocument) => void | Promise<void>;
 }
 
 const DEFAULT_SHARE_FIELDS: HandoffShareFields = {
@@ -38,10 +40,13 @@ const SHARE_FIELD_LABELS: readonly (readonly [keyof HandoffShareFields, string])
 ];
 
 /** The parent can mount this content in its shared modal; this component owns no dialog. */
-export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
+export function HandoffCard({ profile, analysis, cabinet, initialShareFields, onPrint }: HandoffCardProps) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  const [shareFields, setShareFields] = useState<HandoffShareFields>(DEFAULT_SHARE_FIELDS);
+  const [shareFields, setShareFields] = useState<HandoffShareFields>(() => ({
+    ...DEFAULT_SHARE_FIELDS,
+    ...initialShareFields,
+  }));
 
   const fallbackProfileId = analysis?.report.profileId ?? cabinet[0]?.profileId ?? 'unselected-member';
   const effectiveProfile: FamilyProfile = profile ?? {
@@ -122,10 +127,10 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
     setShareFields((prev) => ({ ...prev, [field]: !prev[field] }));
   }
 
-  function print() {
+  async function print() {
     setExportError('');
     try {
-      printHandoff(handoff);
+      await (onPrint ? onPrint(handoff) : printHandoff(handoff));
     } catch {
       setExportError('无法打开打印视图。请重试或下载 PNG。');
     }
@@ -146,7 +151,7 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
   return (
     <section className="handoff-card">
       <div className="handoff-actions">
-        <button type="button" className="button button-secondary" onClick={print}>打印</button>
+        <button type="button" className="button button-secondary" onClick={() => void print()}>打印</button>
         <button type="button" className="button button-secondary" disabled={exporting} onClick={() => void download()}>
           {exporting ? '正在生成 PNG…' : '下载 PNG'}
         </button>
@@ -167,6 +172,9 @@ export function HandoffCard({ profile, analysis, cabinet }: HandoffCardProps) {
       <div className="handoff-grid">
         {snapshot.profileFields.map((field) => <div key={field.label}><span>{field.label}</span><strong>{field.value}</strong></div>)}
       </div>
+      {snapshot.excludedFields.length > 0 && (
+        <p className="muted">已排除分享字段：{snapshot.excludedFields.join('、')}</p>
+      )}
 
       <div className="handoff-section">
         <h3>在服药物与保健品</h3>

@@ -116,6 +116,30 @@ describe('HandoffCard', () => {
     expect(html).toContain('下载 PNG');
     expect(html).not.toContain('role="dialog"');
   });
+
+  it('shows excluded share field summary and hides excluded sensitive values in preview', () => {
+    const html = renderToStaticMarkup(
+      <HandoffCard
+        profile={{
+          id: 'member-1',
+          displayName: '测试成员',
+          ageGroup: 'ADULT',
+          sex: 'MALE',
+          pregnancy: 'NOT_APPLICABLE',
+          breastfeeding: 'NOT_APPLICABLE',
+          liverFunction: 'NORMAL',
+          kidneyFunction: 'NORMAL',
+          allergies: { status: 'REPORTED', entries: ['青霉素'] },
+          chronicConditions: { status: 'NONE_REPORTED' },
+        }}
+        analysis={analysis}
+        cabinet={[item]}
+        initialShareFields={{ includeAllergies: false }}
+      />,
+    );
+    expect(html).toContain('已排除分享字段：过敏史');
+    expect(html).not.toContain('青霉素');
+  });
 });
 
 describe('SpacingSchedule', () => {
