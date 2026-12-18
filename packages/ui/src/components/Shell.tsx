@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, BriefcaseMedical, CircleHelp, Layers, Leaf, LockKeyhole, ShieldAlert, UserPlus } from 'lucide-react';
 import { exceedsAuditBudget, analyzeCabinet, analyzeCabinetAudit, analyzeQuickCheck, buildQuickCheckAddProposal, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isManagementIntent, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
-import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState, type QuickCheckResult } from '@takepill/shared';
+import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type ExtractionDraft, type FamilyProfile, type FsmState, type HttpAdapter, type QuickCheckResult } from '@takepill/shared';
 import { compressMedicationImage } from '../adapters/browser';
 import { publicSupplementExample, demoScenarios, asConfirmed, DEMO_PROFILE, type DemoScenario } from '../demo/scenarios';
-import { createBrowserModel, readModelSettings, type ModelSettings } from '../model';
+import { createBrowserModel, readModelSettings, type ModelSettings, type ModelSettingsStore } from '../model';
 import { useAppStore, type UiAnalysis } from '../state/useAppStore';
 import { useChatHistory } from '../state/useChatHistory';
 import { WorkspaceNavigation, type WorkspaceView as View } from './WorkspaceNavigation';
@@ -20,6 +20,7 @@ import { QuickCheck } from './QuickCheck';
 import { SafetyChat } from './SafetyChat';
 import { SpacingSchedule } from './SpacingSchedule';
 import { HandoffCard } from './HandoffCard';
+import type { HandoffDocument } from './handoffExport';
 import { Settings } from './Settings';
 import { Modal } from './Modal';
 import { MedicationEditor } from './MedicationEditor';
@@ -54,7 +55,14 @@ function riskChanges(before: UiAnalysis, after: UiAnalysis) {
 }
 const newId = () => crypto.randomUUID();
 
-export function Shell({ db, publicDemo = false }: { db: DatabaseReader | null; publicDemo?: boolean }) {
+export interface ShellHostOptions {
+  readonly httpAdapter?: HttpAdapter;
+  readonly settingsStore?: ModelSettingsStore;
+  readonly allowProxy?: boolean;
+  readonly onPrintHandoff?: (document: HandoffDocument) => void | Promise<void>;
+}
+
+export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | null; publicDemo?: boolean; host?: ShellHostOptions }) {
   const store = useAppStore();
   const [view, setView] = useState<View>('chat');
   const [demoPrompt, setDemoPrompt] = useState('');
@@ -82,7 +90,13 @@ export function Shell({ db, publicDemo = false }: { db: DatabaseReader | null; p
   const [error, setError] = useState('');
   const followup = useRef<CabinetItem | null>(null);
   const token = useRef(0);
-  const model = useMemo(() => !demoMode && settings ? createBrowserModel(settings) : null, [settings, demoMode]);
+  const model = useMemo(() => {
+    if (demoMode || !settings) return null;
+    return createBrowserModel(settings, {
+      ...(host?.httpAdapter !== undefined ? { httpAdapter: host.httpAdapter } : {}),
+      ...(host?.allowProxy !== undefined ? { allowProxy: host.allowProxy } : {}),
+    });
+  }, [settings, demoMode, host?.httpAdapter, host?.allowProxy]);
   const active = demoMode ? undefined : store.profiles.find(profile => profile.id === store.activeProfileId);
   const profile = demoMode ? proposalDemo ?? DEMO_PROFILE : active;
   const proposalScope = demoMode ? 'demo' : 'formal';
@@ -116,9 +130,9 @@ export function Shell({ db, publicDemo = false }: { db: DatabaseReader | null; p
     if (demoMode) { setSettings(undefined); return; }
     let current = true;
     void useAppStore.getState().load().catch(() => { if (current) setError('无法读取本地家庭档案。'); });
-    void readModelSettings().then(value => { if (current) setSettings(value); }).catch(() => { if (current) setError('无法读取本地模型设置。'); });
+    void readModelSettings(host?.settingsStore).then(value => { if (current) setSettings(value); }).catch(() => { if (current) setError('无法读取本地模型设置。'); });
     return () => { current = false; };
-  }, [demoMode]);
+  }, [demoMode, host?.settingsStore]);
   function invalidate() {
     token.current += 1; chatRun.current = null; followup.current = null;
     history.select(); setDemoPrompt(''); setDemoBatchId(null); setAlerts([]); setEditor(undefined); setCandidate(undefined); setState(null); setBusy(false); setError(''); setInput('');
@@ -673,8 +687,8 @@ export function Shell({ db, publicDemo = false }: { db: DatabaseReader | null; p
     <footer className="footer"><span>本工具不能替代医生或药师。请勿据此自行开始、停用、减量或替换处方药。急症请联系当地急救服务。</span><details><summary>数据来源与许可</summary><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://ddinter2.scbdd.com/terms/" target="_blank" rel="noreferrer">来源条款</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用，数据经清洗、重组和压缩后按原许可共享）</span>{publicDemo ? <span><a href="/assets/takepill.manifest.json">药库版本与修改说明</a> · <a href="/licenses.txt">开源许可</a> · 来源不保证完整性或准确性。</span> : <span>iDISK 2.0 · Yu Hou、Jeffrey R. Bishop、Hongfang Liu、Rui Zhang（JMIR 2025;27:e67677）· 含第三方资料，仅限本地核对。</span>}</details></footer>
     </div>
     {overlay === 'settings' && demoMode && <Modal title="演示模式" onClose={() => setOverlay(null)}><p>演示不读取或使用真实密钥。请退出演示后再配置模型。</p></Modal>}
-    {overlay === 'settings' && !demoMode && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} /></Modal>}
-    {overlay === 'handoff' && profile && <Modal title="就医一页纸" description="复诊时可出示本页。导出的文件含健康信息，请妥善保存。" onClose={() => setOverlay(null)}><HandoffCard profile={profile} cabinet={cabinet} analysis={audit} /></Modal>}
+    {overlay === 'settings' && !demoMode && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} {...(host?.settingsStore !== undefined ? { settingsStore: host.settingsStore } : {})} {...(host?.allowProxy !== undefined ? { allowProxy: host.allowProxy } : {})} /></Modal>}
+    {overlay === 'handoff' && profile && <Modal title="就医一页纸" description="复诊时可出示本页。导出的文件含健康信息，请妥善保存。" onClose={() => setOverlay(null)}><HandoffCard profile={profile} cabinet={cabinet} analysis={audit} {...(host?.onPrintHandoff !== undefined ? { onPrint: host.onPrintHandoff } : {})} /></Modal>}
     {editor && <Modal title="人工确认药品" description="按药盒或说明书核对成分、单次剂量和频次。未确认前不执行冲突计算。" onClose={() => { setEditor(undefined); setState(null); }}><MedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Modal>}
   </div>;
 }

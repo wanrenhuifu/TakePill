@@ -12,3 +12,5 @@ export * from './components/SafetyChat';
 export * from './components/SpacingSchedule';
 export * from './components/HandoffCard';
 export * from './components/Settings';
+export type { ModelRuntimeOptions, ModelSettingsStore } from './model';
+export type { HandoffDocument } from './components/handoffExport';

@@ -11,6 +11,7 @@ import {
   type AnalysisResult,
   type Explanation,
   type ExtractionDraft,
+  type HttpAdapter,
   type MedicationImage,
   type ModelSettings,
   type SourceEvidenceAdapter,
@@ -34,8 +35,19 @@ export type { ConnectionTestResult };
 
 const settingsKey = 'byok';
 
-export async function readModelSettings(): Promise<ModelSettings> {
-  return migrateModelSettings(await repository.config.read(settingsKey));
+export interface ModelSettingsStore {
+  read(): Promise<unknown>;
+  write(value: ModelSettings): Promise<void>;
+  readonly storageLabel?: string;
+}
+
+export interface ModelRuntimeOptions {
+  readonly httpAdapter?: HttpAdapter;
+  readonly allowProxy?: boolean;
+}
+
+export async function readModelSettings(store?: ModelSettingsStore): Promise<ModelSettings> {
+  return migrateModelSettings(await (store ? store.read() : repository.config.read(settingsKey)));
 }
 
 function directEndpoint(value: string): URL {
@@ -66,7 +78,7 @@ function isValidDirectEndpoint(value: string): boolean {
   }
 }
 
-export async function saveModelSettings(value: ModelSettings): Promise<ModelSettings> {
+export async function saveModelSettings(value: ModelSettings, store?: ModelSettingsStore): Promise<ModelSettings> {
   const migrated = migrateModelSettings(value);
   const settings: ModelSettings = {
     ...migrated,
@@ -85,7 +97,8 @@ export async function saveModelSettings(value: ModelSettings): Promise<ModelSett
     }
   }
   if (settings.mcpUrl) directEndpoint(settings.mcpUrl);
-  await repository.config.write(settingsKey, settings);
+  if (store) await store.write(settings);
+  else await repository.config.write(settingsKey, settings);
   return settings;
 }
 
@@ -154,8 +167,10 @@ function visionCapabilityReason(): string {
 }
 
 // No request is started until a Shell action explicitly authorized by the user calls one of these methods.
-export function createBrowserModel(config: ModelSettings): BrowserModel {
-  const settings = migrateModelSettings(config);
+export function createBrowserModel(config: ModelSettings, options?: ModelRuntimeOptions): BrowserModel {
+  const migrated = migrateModelSettings(config);
+  const settings: ModelSettings = options?.allowProxy === false ? { ...migrated, proxyEnabled: false } : migrated;
+  const httpAdapter = options?.httpAdapter;
   const main = validSlot(settings, 'text');
   const vision = validSlot(settings, 'vision');
   const hasReasoning = Boolean(main);
@@ -171,7 +186,7 @@ export function createBrowserModel(config: ModelSettings): BrowserModel {
     ...(visionDisabledReason ? { visionDisabledReason } : {}),
     createEvidenceAdapter() {
       const adapters: SourceEvidenceAdapter[] = [
-        createPublicSourceEvidenceAdapter(new CachedHttpJsonClient(new BrowserHttpAdapter())),
+        createPublicSourceEvidenceAdapter(new CachedHttpJsonClient(httpAdapter ?? new BrowserHttpAdapter())),
       ];
       if (hasMcpEndpoint) {
         adapters.push(createMcpSourceEvidenceAdapter({ endpoint: settings.mcpUrl }));

@@ -331,4 +331,10 @@ describe('Settings & vision capability rendering', () => {
     expect(quickHtml).toContain('前往模型设置');
     expect(quickHtml).not.toContain('选择图片');
   });
+
+  it('disables the proxy toggle in Settings when allowProxy is false', () => {
+    const html = renderToStaticMarkup(<Settings allowProxy={false} />);
+    expect(html).toContain('模型与连接设置');
+    expect(html).toContain('当前配置的模型地址都不在代理白名单内');
+  });
 });

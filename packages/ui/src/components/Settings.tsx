@@ -9,6 +9,7 @@ import {
   testVisionCapability,
   type ConnectionTestResult,
   type ModelSettings,
+  type ModelSettingsStore,
 } from '../model';
 
 function formatConnectionFeedback(result: ConnectionTestResult, config: ModelSettings): { text: string; error?: boolean } {
@@ -61,7 +62,13 @@ function formatConnectionFeedback(result: ConnectionTestResult, config: ModelSet
   }
 }
 
-export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => void } = {}) {
+export interface SettingsProps {
+  onSaved?: (config: ModelSettings) => void;
+  settingsStore?: ModelSettingsStore;
+  allowProxy?: boolean;
+}
+
+export function Settings({ onSaved, settingsStore, allowProxy = true }: SettingsProps = {}) {
   const [config, setConfig] = useState(emptyModelSettings);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -78,13 +85,20 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
 
   useEffect(() => {
     let active = true;
-    void readModelSettings().then((value) => {
+    void readModelSettings(settingsStore).then((value) => {
       if (active) setConfig(value);
     }).catch(() => {
-      if (active) setFeedback({ text: '无法读取本机设置，请检查浏览器的 IndexedDB 权限。', error: true });
+      if (active) {
+        setFeedback({
+          text: settingsStore?.storageLabel
+            ? `无法读取${settingsStore.storageLabel}中的本机设置。`
+            : '无法读取本机设置，请检查浏览器的 IndexedDB 权限。',
+          error: true,
+        });
+      }
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [settingsStore]);
 
   function update<K extends keyof ModelSettings>(key: K, value: ModelSettings[K]) {
     setConfig((current) => ({ ...current, [key]: value }));
@@ -131,8 +145,9 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
     setProbing(true);
     setProbeFeedback(undefined);
     try {
-      const result = await testProviderConnection(config);
-      setProbeFeedback(formatConnectionFeedback(result, config));
+      const probeConfig = allowProxy ? config : { ...config, proxyEnabled: false };
+      const result = await testProviderConnection(probeConfig);
+      setProbeFeedback(formatConnectionFeedback(result, probeConfig));
     } catch (error) {
       setProbeFeedback({
         text: error instanceof Error ? error.message : '无法发起连通性测试。',
@@ -147,7 +162,8 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
     setVisionTesting(true);
     setVisionFeedback(undefined);
     try {
-      const result = await testVisionCapability(config);
+      const probeConfig = allowProxy ? config : { ...config, proxyEnabled: false };
+      const result = await testVisionCapability(probeConfig);
       setVisionFeedback(result.ok
         ? { text: `识图可用（${result.model} · ${result.latencyMs} ms）。测试只发送了 32×32 图片。` }
         : { text: `识图不可用（${result.model}）：${result.message}`, error: true });
@@ -163,9 +179,9 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
     setSaving(true);
     setFeedback(undefined);
     try {
-      const saved = await saveModelSettings({ ...config, proxyEnabled: proxyAvailable ? config.proxyEnabled : false });
+      const saved = await saveModelSettings({ ...config, proxyEnabled: proxyAvailable ? config.proxyEnabled : false }, settingsStore);
       setConfig(saved);
-      setFeedback({ text: '已保存在本机 IndexedDB，未发送成员或药箱数据。' });
+      setFeedback({ text: `已保存在${settingsStore?.storageLabel ?? '本机 IndexedDB'}，未发送成员或药箱数据。` });
       onSaved?.(saved);
     } catch (error) {
       setFeedback({ text: error instanceof Error && error.name === 'Error' ? error.message : '无法保存本机设置，请检查浏览器权限。', error: true });
@@ -193,7 +209,7 @@ export function Settings({ onSaved }: { onSaved?: (config: ModelSettings) => voi
   const mainProxyEligible = isProxyEligibleUrl(config.baseUrl, preset.allowProxy);
   const visionProxyEligible = !config.reuseMainForVision
     && isProxyEligibleUrl(visionBaseUrlForProxy, visionPreset.allowProxy);
-  const proxyAvailable = mainProxyEligible || visionProxyEligible;
+  const proxyAvailable = allowProxy && (mainProxyEligible || visionProxyEligible);
 
   return (
     <section className="settings-panel">

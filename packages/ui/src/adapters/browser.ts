@@ -1,39 +1,9 @@
-import { MAX_EXTERNAL_RESPONSE_BYTES } from '@takepill/core/browser';
+import { assertApprovedPublicSourceRequest, decodeDrugDatabase, MAX_EXTERNAL_RESPONSE_BYTES } from '@takepill/core/browser';
 import type { HttpAdapter, HttpResponse, MediaAdapter, MediaSource, MedicationImage, StorageAdapter } from '@takepill/shared';
 import { MAX_MEDICATION_IMAGE_EDGE_PX, MedicationImageSchema } from '@takepill/shared';
 import { repository } from '../storage/repository';
 
-const SQLITE_HEADER_BYTES = new TextEncoder().encode('SQLite format 3\u0000');
-
-function hasGzipMagic(bytes: Uint8Array): boolean {
-  return bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-}
-
-function hasSqliteHeader(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < SQLITE_HEADER_BYTES.byteLength) return false;
-  return SQLITE_HEADER_BYTES.every((value, index) => bytes[index] === value);
-}
-
-/**
- * 还原只读药库字节。Web 端分发 gzip 产物；若静态服务或 fetch 已透明解压（HTTP
- * `Content-Encoding: gzip`），直接拿到 SQLite 字节，此时不得再次解压。
- */
-export async function decodeDrugDatabase(bytes: Uint8Array): Promise<Uint8Array> {
-  if (hasGzipMagic(bytes)) {
-    if (typeof DecompressionStream !== 'function') throw new Error('当前环境不支持 gzip 解压，无法加载本地药库');
-    let decoded: Uint8Array;
-    try {
-      const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
-      decoded = new Uint8Array(await new Response(stream).arrayBuffer());
-    } catch {
-      throw new Error('本地药库 gzip 解压失败，请重新构建 takepill.db.gz');
-    }
-    if (!hasSqliteHeader(decoded)) throw new Error('本地药库解压后格式不正确：缺少 SQLite 文件头');
-    return decoded;
-  }
-  if (hasSqliteHeader(bytes)) return bytes;
-  throw new Error(`本地药库格式无法识别：期望 gzip 或 SQLite 数据，实际收到 ${bytes.byteLength} 字节`);
-}
+export { decodeDrugDatabase };
 
 export class BrowserStorageAdapter implements StorageAdapter {
   public constructor(private readonly dbUrl = '/assets/takepill.db.gz') {}
@@ -55,28 +25,10 @@ export class BrowserStorageAdapter implements StorageAdapter {
   public deleteConfig(key: string): Promise<void> { return repository.config.remove(key).then(() => undefined); }
 }
 
-const publicSourcePaths = new Map([
-  ['https://rxnav.nlm.nih.gov/REST/rxcui.json', ['name']],
-  ['https://api.fda.gov/drug/label.json', ['search', 'limit']],
-  ['https://api.fda.gov/drug/event.json', ['search', 'limit']],
-  ['https://api.fda.gov/drug/enforcement.json', ['sort', 'limit']],
-  ['https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json', ['drug_name', 'pagesize']],
-  ['https://api.ods.od.nih.gov/dsld/v9/search-filter', ['q', 'size']],
-  ['https://connect.medlineplus.gov/service', ['mainSearchCriteria.v.cs', 'mainSearchCriteria.v.c', 'knowledgeResponseType']],
-  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', ['db', 'term', 'retmode']],
-  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi', ['db', 'id', 'retmode']],
-]);
-
 // Public reference reads only; private model traffic never uses this adapter.
 export class BrowserHttpAdapter implements HttpAdapter {
   public async request(request: Parameters<HttpAdapter['request']>[0]): Promise<HttpResponse> {
-    const url = new URL(request.url);
-    const allowedQuery = publicSourcePaths.get(`${url.origin}${url.pathname}`);
-    if (!allowedQuery || url.username || url.password || url.hash ||
-        [...url.searchParams].some(([key, value]) => !allowedQuery.includes(key) || value.length > 512 || url.searchParams.getAll(key).length > 1) ||
-        (request.method !== 'GET' && request.method !== 'HEAD') || request.body !== undefined) {
-      throw new Error('仅支持已知公共药学数据源的只读请求');
-    }
+    const url = assertApprovedPublicSourceRequest(request);
     const response = await fetch(url.href, {
       method: request.method,
       headers: { Accept: 'application/json' },

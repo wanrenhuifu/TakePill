@@ -265,4 +265,52 @@ describe('browser BYOK', () => {
       expect(String(init?.body ?? '')).not.toMatch(/private-profile|member/i);
     }
   });
+
+  it('routes model settings and public HTTP evidence through injected host hooks when provided', async () => {
+    let persisted: unknown = {
+      ...emptyModelSettings,
+      providerId: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'vault-key',
+      model: 'gpt-4.1-mini',
+    };
+    const configRead = vi.spyOn(repository.config, 'read');
+    const configWrite = vi.spyOn(repository.config, 'write');
+    const store = {
+      storageLabel: 'Windows 系统密钥库',
+      read: vi.fn(async () => persisted),
+      write: vi.fn(async (value: typeof emptyModelSettings) => { persisted = value; }),
+    };
+
+    const loaded = await readModelSettings(store);
+    expect(loaded.apiKey).toBe('vault-key');
+    await saveModelSettings({ ...loaded, model: 'gpt-4.1' }, store);
+    expect(store.write).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4.1' }));
+    expect(configRead).not.toHaveBeenCalled();
+    expect(configWrite).not.toHaveBeenCalled();
+
+    const fetchStub = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchStub);
+    const httpAdapter = {
+      request: vi.fn(async () => ({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: new TextEncoder().encode(JSON.stringify({ idGroup: { rxnormId: ['161'] } })),
+      })),
+    };
+    const model = createBrowserModel({ ...config, reuseMainForVision: true, proxyEnabled: true }, { httpAdapter, allowProxy: false });
+    const evidence = await model.createEvidenceAdapter().query({
+      ingredient: 'acetaminophen',
+      sources: ['RXNORM'],
+      includeLactation: false,
+      authorized: true,
+    });
+    expect(httpAdapter.request).toHaveBeenCalledOnce();
+    expect(evidence.sourceStatuses.find((entry) => entry.source === 'RXNORM')?.status).toBe('OK');
+
+    const llmFetch = mockCompletion(draft);
+    await model.extractMedication(image);
+    expect(llmFetch.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/chat/completions');
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
 });

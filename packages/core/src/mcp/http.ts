@@ -1,7 +1,42 @@
-import type { HttpAdapter, HttpResponse } from '@takepill/shared';
+import type { HttpAdapter, HttpRequest, HttpResponse } from '@takepill/shared';
 
 export const DEFAULT_API_TIMEOUT_MS = 8000;
 export const MAX_EXTERNAL_RESPONSE_BYTES = 2_000_000;
+
+export const PUBLIC_SOURCE_QUERY_ALLOWLIST: ReadonlyMap<string, readonly string[]> = new Map([
+  ['https://rxnav.nlm.nih.gov/REST/rxcui.json', ['name']],
+  ['https://api.fda.gov/drug/label.json', ['search', 'limit']],
+  ['https://api.fda.gov/drug/event.json', ['search', 'limit']],
+  ['https://api.fda.gov/drug/enforcement.json', ['sort', 'limit']],
+  ['https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json', ['drug_name', 'pagesize']],
+  ['https://api.ods.od.nih.gov/dsld/v9/search-filter', ['q', 'size']],
+  ['https://connect.medlineplus.gov/service', ['mainSearchCriteria.v.cs', 'mainSearchCriteria.v.c', 'knowledgeResponseType']],
+  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi', ['db', 'term', 'retmode']],
+  ['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi', ['db', 'id', 'retmode']],
+]);
+
+/** Validates that an outbound HTTP request targets only approved read-only public pharmacology endpoints. */
+export function assertApprovedPublicSourceRequest(request: HttpRequest): URL {
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    throw new Error('仅支持已知公共药学数据源的只读请求');
+  }
+  const allowedQuery = PUBLIC_SOURCE_QUERY_ALLOWLIST.get(`${url.origin}${url.pathname}`);
+  if (
+    !allowedQuery ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    [...url.searchParams].some(([key, value]) => !allowedQuery.includes(key) || value.length > 512 || url.searchParams.getAll(key).length > 1) ||
+    (request.method !== 'GET' && request.method !== 'HEAD') ||
+    request.body !== undefined
+  ) {
+    throw new Error('仅支持已知公共药学数据源的只读请求');
+  }
+  return url;
+}
 
 export class ExternalApiError extends Error {
   public constructor(public readonly code: 'TIMEOUT' | 'HTTP' | 'INVALID_JSON' | 'OVERSIZE' | 'TRANSPORT', message: string) { super(message); }
