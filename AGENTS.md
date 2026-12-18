@@ -243,7 +243,7 @@ M1 退出条件：八个模块各自仅凭三项命令记录并判定完成；�
 
 ### Milestone 2：TakePill Agent 套件（MCP + Skills），桌面与移动壳暂停
 
-只有 M1 退出条件满足（或经驾驶员明确放行并如实记录遗留边界）后，才启动 M2。当前 M2 的交付目标调整为 **TakePill Agent 套件**：通过 `apps/mcp-server` 提供确定性本地 `stdio` MCP Server，并通过 `agent-kit/` 提供跨宿主 `SKILL.md`、极简路由规则与插件安装脚本（不捆绑混合药库、不另造 UI 聊天壳）。原计划的 Windows Electron 桌面端与 Android Capacitor 移动端保留为远期 `PLANNED`（已冻结，暂无排期；CLI 已移出产品范围），iOS 不在本轮已确认终局范围内。
+只有 M1 退出条件满足（或经驾驶员明确放行并如实记录遗留边界）后，才启动 M2。当前 M2 的交付目标调整为 **TakePill Agent 套件（专用工作区工程系统）**：本仓库保持为开发仓库，通过 `apps/mcp-server` 提供确定性本地 `stdio` MCP Server，通过 `agent-kit/` 与 `scripts/init-workspace.mjs` 生成与源码仓库物理隔离的独立家庭用药工作区（用户用 Antigravity / Claude Code / Codex 直接 Open Folder 打开即进入 TakePill 工作台，不提供全局插件安装、不捆绑混合药库、不另造 UI 聊天壳）。原计划的 Windows Electron 桌面端与 Android Capacitor 移动端保留为远期 `PLANNED`（已冻结，暂无排期；CLI 已移出产品范围），iOS 不在本轮已确认终局范围内。
 
 所有宿主与套件必须复用 `packages/shared` 契约与 `packages/core` 确定性引擎，不能复制安全规则。Agent 套件必须证明同一批确定性用例通过 MCP 返回与 `packages/core` 完全一致的风险等级、证据编号与拦截结果；所有工作区文件写操作必须坚持“先预览与校验、用户确认后才原子写入并留 `.bak` 备份”。未经真实宿主实测的能力仍标为 `IMPLEMENTED_UNVERIFIED`。
 

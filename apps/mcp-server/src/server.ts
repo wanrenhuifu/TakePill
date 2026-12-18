@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   analyzeCabinetAudit,
@@ -29,7 +31,8 @@ import {
 } from '@takepill/shared';
 import { z } from 'zod';
 import type { LoadedDatabaseState } from './database.js';
-import { resolveWorkspacePath } from './paths.js';
+import { resolveSummaryViewPath, resolveWorkspacePath } from './paths.js';
+import { renderAuditReportMarkdown, renderCabinetSummaryMarkdown, renderEmptyCabinetSummaryMarkdown } from './views.js';
 import { readWorkspaceFile, WorkspaceOperationSchema, WorkspacePatchManager } from './workspace.js';
 
 export interface TakePillMcpContext {
@@ -208,10 +211,26 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
               manifestPath: context.database.manifestPath,
             };
 
+        const configuredViewPath = resolveSummaryViewPath();
+        let summaryViewExists = false;
+        if (configuredViewPath) {
+          try {
+            await access(configuredViewPath, fsConstants.R_OK);
+            summaryViewExists = true;
+          } catch {
+            summaryViewExists = false;
+          }
+        }
+
         return okResult({
           ruleVersion: RULE_VERSION,
           database,
           workspace: defaultWorkspace,
+          summaryView: {
+            configured: configuredViewPath !== null,
+            path: configuredViewPath,
+            exists: summaryViewExists,
+          },
           disclaimer: MANDATORY_DISCLAIMER,
         });
       } catch (error) {
@@ -319,7 +338,11 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
           },
           context.database.db,
         );
-        return okResult({ ...result, disclaimer: MANDATORY_DISCLAIMER });
+        return okResult({
+          ...result,
+          markdown: renderAuditReportMarkdown(result, resolved.profile),
+          disclaimer: MANDATORY_DISCLAIMER,
+        });
       } catch (error) {
         return errorResult(error);
       }
@@ -562,25 +585,65 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
   );
 
   server.registerTool(
+    'takepill_render_cabinet_view',
+    {
+      title: 'TakePill 渲染药箱总览 Markdown',
+      description: '确定性将工作区 data/workspace.json 渲染为人类可读的家庭成员与药箱总览 Markdown（不写盘、不含 API Key）。',
+      inputSchema: {
+        workspacePath: z.string().optional().describe('工作区 JSON 绝对路径；省略时使用默认工作区路径。'),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ workspacePath }) => {
+      try {
+        const targetPath = resolveWorkspacePath(workspacePath);
+        const loaded = await readWorkspaceFile(targetPath);
+        if (!loaded.exists || !loaded.workspace) {
+          return okResult({
+            exists: false,
+            workspacePath: targetPath,
+            profilesCount: 0,
+            cabinetItemsCount: 0,
+            markdown: renderEmptyCabinetSummaryMarkdown(),
+            disclaimer: MANDATORY_DISCLAIMER,
+          });
+        }
+        return okResult({
+          exists: true,
+          workspacePath: targetPath,
+          profilesCount: loaded.workspace.profiles.length,
+          cabinetItemsCount: loaded.workspace.cabinetItems.length,
+          markdown: renderCabinetSummaryMarkdown(loaded.workspace),
+          disclaimer: MANDATORY_DISCLAIMER,
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
     'takepill_workspace_apply_patch',
     {
       title: 'TakePill 工作区变更确认写入',
-      description: '仅在用户明确同意后调用：校验 confirmationToken、expectedSha256 与 userConfirmed=true，生成 .bak 备份并原子写入工作区 JSON。',
+      description: '仅在用户明确同意后调用：校验 confirmationToken、expectedSha256 与 userConfirmed=true，生成 .bak 备份并原子写入工作区 JSON；若配置了 TAKEPILL_SUMMARY_VIEW_PATH 会自动同步刷新只读汇总视图。',
       inputSchema: {
         workspacePath: z.string().optional().describe('与预览一致的工作区 JSON 绝对路径。'),
         confirmationToken: z.string().min(1).describe('由 takepill_workspace_preview_patch 返回的一次性令牌。'),
         expectedSha256: z.string().min(1).describe('由预览返回的原文件 SHA-256（不存在时为 MISSING）。'),
         userConfirmed: z.boolean().describe('必须为 true，且仅可在用户本轮明确确认后传入。'),
+        summaryViewPath: z.string().optional().describe('可选覆写汇总视图 .md 绝对路径；默认读取 TAKEPILL_SUMMARY_VIEW_PATH。'),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async ({ workspacePath, confirmationToken, expectedSha256, userConfirmed }) => {
+    async ({ workspacePath, confirmationToken, expectedSha256, userConfirmed, summaryViewPath }) => {
       try {
         const applied = await patchManager.apply({
           workspacePath,
           confirmationToken,
           expectedSha256,
           userConfirmed,
+          summaryViewPath,
         });
         return okResult(applied);
       } catch (error) {

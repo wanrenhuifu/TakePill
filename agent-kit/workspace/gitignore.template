@@ -1,0 +1,14 @@
+# 保护家庭个人健康资料：即使误在本工作区执行 git init，默认也忽略隐私数据与药库
+data/*.json
+data/*.bak
+data/*.tmp-*
+data/*.db
+data/*.db.gz
+views/family-cabinet.md
+reports/*.md
+handoffs/*.md
+inbox/*
+!inbox/.gitkeep
+*.env
+.env
+.env.*

@@ -17,7 +17,8 @@ import {
   type LocalWorkspaceBackup,
 } from '@takepill/shared';
 import { z } from 'zod';
-import { resolveWorkspacePath } from './paths.js';
+import { resolveSummaryViewPath, resolveWorkspacePath } from './paths.js';
+import { renderCabinetSummaryMarkdown } from './views.js';
 
 export const WorkspaceOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('upsert_profile'), profile: FamilyProfileSchema }),
@@ -82,6 +83,7 @@ export interface ApplyPatchInput {
   readonly confirmationToken: string;
   readonly expectedSha256: string;
   readonly userConfirmed: boolean;
+  readonly summaryViewPath?: string | null | undefined;
 }
 
 function describeCabinetItem(item: CabinetItem): string {
@@ -287,6 +289,9 @@ export class WorkspacePatchManager {
       throw new Error('写操作必须先获得用户明确确认（userConfirmed 必须为 true）。');
     }
     const workspacePath = resolveWorkspacePath(input.workspacePath);
+    const targetView = input.summaryViewPath === null
+      ? null
+      : resolveSummaryViewPath(input.summaryViewPath);
     const nowMs = Date.now();
     this.pruneExpired(nowMs);
     const pending = this.pending.get(input.confirmationToken);
@@ -305,7 +310,7 @@ export class WorkspacePatchManager {
       throw new Error('工作区文件在预览后已被修改，已拒绝覆盖，请重新读取并预览变更。');
     }
 
-    LocalWorkspaceBackupSchema.parse(JSON.parse(pending.nextJson));
+    const parsedNext = LocalWorkspaceBackupSchema.parse(JSON.parse(pending.nextJson));
 
     await mkdir(dirname(workspacePath), { recursive: true });
     let backupPath: string | null = null;
@@ -325,10 +330,29 @@ export class WorkspacePatchManager {
 
     this.pending.delete(input.confirmationToken);
 
+    let viewPath: string | null = null;
+    const warnings: string[] = [];
+    if (targetView) {
+      const viewTemp = `${targetView}.tmp-${randomUUID()}`;
+      try {
+        await mkdir(dirname(targetView), { recursive: true });
+        await writeFile(viewTemp, renderCabinetSummaryMarkdown(parsedNext, { updatedAt: parsedNext.exportedAt }), 'utf8');
+        await rename(viewTemp, targetView);
+        viewPath = targetView;
+      } catch (error) {
+        await rm(viewTemp, { force: true }).catch(() => undefined);
+        warnings.push(
+          `主数据 workspace.json 已成功保存，但更新只读汇总视图 ${targetView} 失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
     return {
       applied: true,
       workspacePath,
       backupPath,
+      viewPath,
+      warnings,
       previousSha256: pending.expectedSha256,
       newSha256: pending.nextSha256,
       profilesCount: pending.profilesCount,

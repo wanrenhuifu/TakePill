@@ -4,7 +4,9 @@
       "command": "node",
       "args": ["__SERVER_PATH__"],
       "env": {
-        "TAKEPILL_DB_PATH": "__DB_PATH__"
+        "TAKEPILL_DB_PATH": "__DB_PATH__",
+        "TAKEPILL_WORKSPACE_PATH": "__WORKSPACE_PATH__",
+        "TAKEPILL_SUMMARY_VIEW_PATH": "__SUMMARY_VIEW_PATH__"
       }
     }
   }

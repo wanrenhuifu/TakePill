@@ -61,6 +61,25 @@ export function resolveWorkspacePath(
   return resolved;
 }
 
+export function resolveSummaryViewPath(
+  input?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const raw = input?.trim() || env.TAKEPILL_SUMMARY_VIEW_PATH?.trim();
+  if (!raw) return null;
+  if (raw.includes('\0')) {
+    throw new Error('汇总视图文件路径包含非法空字节。');
+  }
+  if (!isAbsolute(raw)) {
+    throw new Error('汇总视图文件路径必须为绝对路径。');
+  }
+  const resolved = resolve(raw);
+  if (!/\.md$/i.test(resolved)) {
+    throw new Error('汇总视图文件必须使用 .md 扩展名。');
+  }
+  return resolved;
+}
+
 export function resolveDatabaseCandidates({
   cliDbPath,
   env = process.env,

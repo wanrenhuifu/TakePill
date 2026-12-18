@@ -96,22 +96,25 @@ Web 整合后重新执行以上三项（类型通过、320/320、25/25）与 `pn
 - **未验证与合规边界**：内置浏览器子代理实测不替代驾驶员本人亲手操作验收、临床专家审阅或第三方许可审阅；药库 503 拦截（本次浏览器工具不支持请求拦截，2026-12-12 曾实测）、合法备份导入恢复、原生打印、完整辅助技术、各系统日历 `.ics` 导入、真实外部公共药源/MCP 与 12-12 改动后的 `eval:llm` 均仍未验证。
 - **阶段决定（2026-12-18）**：先移除 CLI 目标，随后决定不再继续叠加 Electron/Android 原生壳，M2 正式转向 **TakePill Agent 套件（`apps/mcp-server` 本地 `stdio` MCP Server + `agent-kit/` 跨宿主 Skills）**；`apps/web-edge` 作为图形工作台与演示站冻结维护，Windows Electron 与 Android Capacitor 冻结为远期规划（暂无排期）。
 
-### Agent 套件（M2）
+### Agent 套件（M2：专用家庭用药工作区）
 
-TakePill Agent 套件把本地确定性安全引擎与只读 `sql.js` 药库包装为可被 Antigravity、Claude Code、Codex 等宿主调用的标准 `stdio` MCP 服务（`apps/mcp-server`）与精简技能包（`agent-kit/`），不捆绑混合药库、不管理 API Key、也不自建聊天 UI。详见 [`agent-kit/README.md`](agent-kit/README.md)。
+TakePill Agent 套件采用**开发仓库与用户工作区分离**的工程系统形态：不再提供写入 `~/.gemini` 的全局插件安装，而是通过 `scripts/init-workspace.mjs` 在仓库外生成独立的家庭用药工作区文件夹（含 `AGENTS.md`、`CLAUDE.md`、`.mcp.json`、`.agents/plugins/takepill/`、`.claude/skills/`、`server/`、`data/`、`views/`、`reports/`、`handoffs/`、`inbox/`）。用户用 Antigravity、Claude Code 或 Codex 直接「打开文件夹（Open Folder）」即进入 TakePill 工作台。详见 [`agent-kit/README.md`](agent-kit/README.md)。
 
-- **10 个本地 MCP 工具（`takepill_*`）**：
-  - 只读：`takepill_status`、`takepill_pre_guardrail`、`takepill_lookup_drug`、`takepill_audit_cabinet`、`takepill_quick_check`、`takepill_derive_spacing`、`takepill_build_handoff`、`takepill_run_demo`
-  - 两步写（与 Web 版 `LocalWorkspaceBackupSchema` JSON 互通）：`takepill_workspace_preview_patch`（返回 diff 与一次性 `confirmationToken`，不写盘）→ 经用户明确同意后由 `takepill_workspace_apply_patch`（校验 token、磁盘 SHA-256 与 `userConfirmed: true`，写 `.bak` 备份后原子替换）
-- **4 个跨宿主 Skills 与极简路由规则**：`takepill-safety-check`、`takepill-cabinet-manager`、`takepill-doctor-handoff`、`takepill-build-db` 与 15 行内触发规则 `agent-kit/rules/AGENTS.md`。
-- **构建与本机手动安装到 Antigravity**（本仓库默认不自动写入 `~/.gemini`）：
+- **11 个本地 MCP 工具（`takepill_*`）**：
+  - 只读（9 个）：`takepill_status`、`takepill_pre_guardrail`、`takepill_lookup_drug`、`takepill_audit_cabinet`（附带确定性 `markdown` 供原样归档至 `reports/`）、`takepill_quick_check`、`takepill_derive_spacing`、`takepill_build_handoff`（附带 `markdown` 供归档至 `handoffs/`）、`takepill_render_cabinet_view`、`takepill_run_demo`
+  - 两步写（2 个，与 Web 版 `LocalWorkspaceBackupSchema` JSON 互通）：`takepill_workspace_preview_patch`（返回 diff、风险变化与一次性 `confirmationToken`，不写盘）→ 经用户明确同意后由 `takepill_workspace_apply_patch`（校验 token、磁盘 SHA-256 与 `userConfirmed: true`，写 `.bak` 备份后原子替换，并在配置 `TAKEPILL_SUMMARY_VIEW_PATH` 时自动刷新 `views/family-cabinet.md`）
+- **4 个跨宿主 Skills 与全权工作台前门**：`takepill-safety-check`（含 `inbox/` 批量药盒识图与 `reports/` 归档）、`takepill-cabinet-manager`、`takepill-doctor-handoff`、`takepill-build-db`，配合根目录 `agent-kit/workspace/AGENTS.md`（不重复放在插件 `rules/` 下，避免 Antigravity 重复注入）。
+- **构建与初始化独立工作区**（目标目录必须位于本仓库之外；不写入 `~/.gemini`）：
 
 ```bash
 pnpm --filter @takepill/mcp-server build
-node scripts/install-antigravity.mjs
+node scripts/init-workspace.mjs D:/MyFamilyMeds
+
+# 后续安全升级工具、规则与技能（绝不删除或覆盖 data/、views/、reports/、handoffs/、inbox/）
+node scripts/init-workspace.mjs D:/MyFamilyMeds --upgrade
 ```
 
-> **隐私与药库许可边界**：通过 Agent 套件查药时，你提交给宿主的药名、图片与药箱内容会经过你所选 Agent 宿主的模型服务，不再等同于离线零外发沙盒。`apps/mcp-server/dist/` 与 `agent-kit/` 不包含 `takepill.db*`；混合药库（DDInter 2.0 + iDISK 2.0）仅限本机自建使用，不得公开或商业再分发。
+> **隐私与药库许可边界**：通过 Agent 工作区查药时，你提交给宿主的药名、图片与药箱内容会经过你所选 Agent 宿主的模型服务，不再等同于离线零外发沙盒。`apps/mcp-server/dist/`、`agent-kit/` 与生成的工作区均**不包含** `takepill.db*`（仅通过 `TAKEPILL_DB_PATH` 引用本机路径）；混合药库（DDInter 2.0 + iDISK 2.0）仅限本机自建使用，不得公开或商业再分发。
 
 ### 历史模型评测
 
@@ -136,8 +139,8 @@ packages/core     确定性引擎、护栏、FSM、模型适配、MCP、.ics 生
 packages/ui       React 界面、Dexie 本地存储、拟议确认卡
 apps/web-edge     Vite PWA、Hono 无状态路由、部署配置（维护冻结）
 apps/mcp-server   本地 stdio MCP Server（@takepill/mcp-server，不含药库）
-agent-kit         跨宿主 Skills、极简路由规则与 Antigravity 插件清单
-scripts           build-db（CSV 清洗与 SQLite/gzip 构建）及 install-antigravity.mjs
+agent-kit         跨宿主 Skills、专用工作区前门模板与插件清单
+scripts           build-db（CSV 清洗与 SQLite/gzip 构建）及 init-workspace.mjs
 evals             25 条确定性评测与双轨 LLM 评测
 fixtures          真实数据样本（见下）
 ```

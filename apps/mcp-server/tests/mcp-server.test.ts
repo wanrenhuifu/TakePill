@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
-import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,30 @@ const distDir = resolve(packageRoot, 'dist');
 const serverBin = resolve(distDir, 'server.mjs');
 const dbGzPath = resolve(repoRoot, 'packages/core/assets/takepill.db.gz');
 const manifestPath = resolve(repoRoot, 'packages/core/assets/takepill.manifest.json');
-const installerPath = resolve(repoRoot, 'scripts/install-antigravity.mjs');
+const initWorkspacePath = resolve(repoRoot, 'scripts/init-workspace.mjs');
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function listFilesRecursive(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const results: string[] = [];
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...(await listFilesRecursive(full)));
+    } else {
+      results.push(full);
+    }
+  }
+  return results;
+}
 
 const tempDirs: string[] = [];
 
@@ -60,7 +83,7 @@ afterAll(async () => {
 });
 
 describe('@takepill/mcp-server stdio protocol and safety gates', () => {
-  it('lists all 10 takepill_* tools, reports ready status, and executes all 4 demo scenarios', async () => {
+  it('lists all 11 takepill_* tools, reports ready status with summaryView, and executes all 4 demo scenarios', async () => {
     const conn = await connectClient();
     try {
       const listed = await conn.client.listTools();
@@ -72,6 +95,7 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
         'takepill_lookup_drug',
         'takepill_pre_guardrail',
         'takepill_quick_check',
+        'takepill_render_cabinet_view',
         'takepill_run_demo',
         'takepill_status',
         'takepill_workspace_apply_patch',
@@ -81,11 +105,13 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
       const status = parseToolJson<{
         ruleVersion: string;
         database: { status: string; metadata?: { databaseVersion?: string }; manifestSummary?: { manifestVersion?: number } };
+        summaryView: { configured: boolean; path: string | null; exists: boolean };
         disclaimer: string;
       }>(await conn.client.callTool({ name: 'takepill_status', arguments: {} }));
       expect(status.ruleVersion).toBe('2026.12-m1b.2');
       expect(status.database.status).toBe('ready');
       expect(status.database.metadata?.databaseVersion).toBe('db-v2-a3f05ef4f97f');
+      expect(status.summaryView).toEqual({ configured: false, path: null, exists: false });
       expect(status.disclaimer).toContain('急救服务');
 
       const cold = parseToolJson<{ state: { status: string; analysis?: { report: { overallRisk: string } } } }>(
@@ -184,6 +210,16 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
       );
       expect(spacing.recommendations).toEqual([]);
 
+      const auditWithMd = parseToolJson<{ markdown: string }>(
+        await conn.client.callTool({
+          name: 'takepill_audit_cabinet',
+          arguments: { profileId: 'member-1', profile, cabinet, calculatedAt: '2026-12-18T00:00:00Z' },
+        }),
+      );
+      expect(auditWithMd.markdown).toContain('2026.12-m1b.2');
+      expect(auditWithMd.markdown).toContain('db-v2-a3f05ef4f97f');
+      expect(auditWithMd.markdown).toContain('免责声明：未知不是安全。');
+
       const handoff = parseToolJson<{ snapshot: { excludedFields: string[] }; markdown: string }>(
         await conn.client.callTool({
           name: 'takepill_build_handoff',
@@ -204,10 +240,14 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
     }
   });
 
-  it('enforces two-step workspace preview/apply with token verification, stale-file guard, and .bak backup', async () => {
+  it('enforces two-step workspace preview/apply with token verification, stale-file guard, .bak backup, and summary view sync', async () => {
     const dir = await makeTempDir('takepill-mcp-ws-');
-    const workspacePath = join(dir, 'workspace.json');
-    const conn = await connectClient();
+    const workspacePath = join(dir, 'data', 'workspace.json');
+    const summaryViewPath = join(dir, 'views', 'family-cabinet.md');
+    const conn = await connectClient(['--db', dbGzPath], {
+      TAKEPILL_WORKSPACE_PATH: workspacePath,
+      TAKEPILL_SUMMARY_VIEW_PATH: summaryViewPath,
+    });
     try {
       const profile: FamilyProfile = {
         id: 'member-a',
@@ -334,7 +374,7 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
           },
         }),
       );
-      const applied3 = parseToolJson<{ applied: boolean; backupPath: string | null }>(
+      const applied3 = parseToolJson<{ applied: boolean; backupPath: string | null; viewPath: string | null; warnings: string[] }>(
         await conn.client.callTool({
           name: 'takepill_workspace_apply_patch',
           arguments: {
@@ -347,8 +387,23 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
       );
       expect(applied3.applied).toBe(true);
       expect(applied3.backupPath).toBe(`${workspacePath}.bak`);
+      expect(applied3.viewPath).toBe(summaryViewPath);
+      expect(applied3.warnings).toEqual([]);
       const backupParsed = LocalWorkspaceBackupSchema.parse(JSON.parse(await readFile(`${workspacePath}.bak`, 'utf8')));
       expect(backupParsed.cabinetItems).toHaveLength(0);
+
+      const syncedView = await readFile(summaryViewPath, 'utf8');
+      expect(syncedView).toContain('自动生成视图');
+      expect(syncedView).toContain('张三');
+      expect(syncedView).toContain('测试药片');
+
+      const rendered = parseToolJson<{ exists: boolean; profilesCount: number; cabinetItemsCount: number; markdown: string }>(
+        await conn.client.callTool({ name: 'takepill_render_cabinet_view', arguments: {} }),
+      );
+      expect(rendered.exists).toBe(true);
+      expect(rendered.profilesCount).toBe(1);
+      expect(rendered.cabinetItemsCount).toBe(1);
+      expect(rendered.markdown).toContain('测试药片');
     } finally {
       await conn.close();
     }
@@ -484,34 +539,125 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
     }
   });
 
-  it('ships no drug database in dist/, keeps rules/AGENTS.md concise, and passes temp install check', async () => {
+  it('ships no drug database in dist/, removes legacy global installer, and initializes/upgrades a dedicated workspace safely', async () => {
     const distFiles = (await readdir(distDir)).sort();
     expect(distFiles).toEqual(['server.mjs', 'sql-wasm.wasm']);
+    expect(await exists(resolve(repoRoot, 'scripts/install-antigravity.mjs'))).toBe(false);
+    expect(await exists(resolve(repoRoot, 'agent-kit/rules/AGENTS.md'))).toBe(false);
+    expect(await exists(resolve(repoRoot, 'agent-kit/workspace/AGENTS.md'))).toBe(true);
 
-    const rulesText = await readFile(resolve(repoRoot, 'agent-kit/rules/AGENTS.md'), 'utf8');
-    expect(rulesText.trim().split(/\r?\n/).length).toBeLessThanOrEqual(15);
+    // Reject initializing inside the source repository.
+    const forbiddenInsideRepo = resolve(repoRoot, 'tmp-forbidden-ws');
+    await expect(execFile(process.execPath, [initWorkspacePath, forbiddenInsideRepo])).rejects.toThrow();
+    expect(await exists(forbiddenInsideRepo)).toBe(false);
+    await expect(execFile(process.execPath, [initWorkspacePath, repoRoot])).rejects.toThrow();
 
-    const tempRoot = await makeTempDir('takepill-plugin-install-');
-    const targetPluginDir = join(tempRoot, 'takepill');
-    const fakeDbPath = join(tempRoot, 'custom.db.gz');
-    await writeFile(fakeDbPath, 'placeholder');
+    const tempRoot = await makeTempDir('takepill-dedicated-ws-');
+    const wsDir = join(tempRoot, 'MyFamilyMeds');
 
-    await execFile(process.execPath, [installerPath, '--target', targetPluginDir, '--db', fakeDbPath]);
+    // --dry-run must not create the directory.
+    await execFile(process.execPath, [initWorkspacePath, wsDir, '--db', dbGzPath, '--dry-run']);
+    expect(await exists(wsDir)).toBe(false);
 
-    const installedEntries = (await readdir(targetPluginDir)).sort();
-    expect(installedEntries).toEqual(['README.md', 'assets', 'mcp_config.json', 'plugin.json', 'rules', 'server', 'skills']);
+    // Initialize dedicated workspace.
+    await execFile(process.execPath, [initWorkspacePath, wsDir, '--db', dbGzPath]);
 
-    const pluginJson = JSON.parse(await readFile(join(targetPluginDir, 'plugin.json'), 'utf8')) as { name: string };
+    const rootEntries = (await readdir(wsDir)).sort();
+    expect(rootEntries).toEqual([
+      '.agents',
+      '.claude',
+      '.gitignore',
+      '.mcp.json',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'README.md',
+      'data',
+      'handoffs',
+      'inbox',
+      'reports',
+      'server',
+      'views',
+    ]);
+
+    const pluginDir = join(wsDir, '.agents', 'plugins', 'takepill');
+    const pluginEntries = (await readdir(pluginDir)).sort();
+    expect(pluginEntries).toEqual(['README.md', 'assets', 'mcp_config.json', 'plugin.json', 'skills']);
+    expect(pluginEntries).not.toContain('rules');
+
+    const pluginJson = JSON.parse(await readFile(join(pluginDir, 'plugin.json'), 'utf8')) as Record<string, unknown>;
     expect(pluginJson.name).toBe('takepill');
+    expect(Object.keys(pluginJson).every((key) => [
+      'name', 'displayName', 'description', 'logo', 'version', 'author', 'homepage', 'repository', 'suggestedPrompts', 'disabled',
+    ].includes(key))).toBe(true);
 
-    const mcpConfig = JSON.parse(await readFile(join(targetPluginDir, 'mcp_config.json'), 'utf8')) as {
-      mcpServers: { 'takepill-safety': { command: string; args: string[]; env: { TAKEPILL_DB_PATH: string } } };
+    const pluginMcpRaw = await readFile(join(pluginDir, 'mcp_config.json'), 'utf8');
+    const rootMcpRaw = await readFile(join(wsDir, '.mcp.json'), 'utf8');
+    expect(rootMcpRaw).toBe(pluginMcpRaw);
+
+    const mcpConfig = JSON.parse(pluginMcpRaw) as {
+      mcpServers: { 'takepill-safety': { command: string; args: string[]; env: Record<string, string> } };
     };
-    expect(mcpConfig.mcpServers['takepill-safety'].command).toBe('node');
-    expect(mcpConfig.mcpServers['takepill-safety'].args[0]).toContain('/server/server.mjs');
-    expect(mcpConfig.mcpServers['takepill-safety'].env.TAKEPILL_DB_PATH).toContain('/custom.db.gz');
+    const serverCfg = mcpConfig.mcpServers['takepill-safety'];
+    expect(serverCfg.command).toBe('node');
+    expect(serverCfg.args[0]).toContain('/server/server.mjs');
+    expect(serverCfg.env.TAKEPILL_DB_PATH).toContain('/takepill.db.gz');
+    expect(serverCfg.env.TAKEPILL_WORKSPACE_PATH).toContain('/data/workspace.json');
+    expect(serverCfg.env.TAKEPILL_SUMMARY_VIEW_PATH).toContain('/views/family-cabinet.md');
 
-    const serverFiles = (await readdir(join(targetPluginDir, 'server'))).sort();
-    expect(serverFiles).toEqual(['server.mjs', 'sql-wasm.wasm']);
+    // No drug database or raw CSV files may be copied into the workspace.
+    const allWsFiles = await listFilesRecursive(wsDir);
+    expect(allWsFiles.some((file) => /\.(?:db|db\.gz|csv)$/i.test(file))).toBe(false);
+
+    // Seed sentinel user files and verify overwrite protection + --upgrade preservation.
+    const sentinelWorkspace = Buffer.from('{"version":1,"exportedAt":"2026-12-18T00:00:00Z","profiles":[],"cabinetItems":[]}\n');
+    const sentinelReport = Buffer.from('# old report\n');
+    const sentinelHandoff = Buffer.from('# old handoff\n');
+    const sentinelInbox = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const sentinelView = Buffer.from('# custom preserved view\n');
+    await writeFile(join(wsDir, 'data', 'workspace.json'), sentinelWorkspace);
+    await writeFile(join(wsDir, 'reports', '2026-01-01-audit.md'), sentinelReport);
+    await writeFile(join(wsDir, 'handoffs', '2026-01-01-handoff.md'), sentinelHandoff);
+    await writeFile(join(wsDir, 'inbox', 'box.jpg'), sentinelInbox);
+    await writeFile(join(wsDir, 'views', 'family-cabinet.md'), sentinelView);
+    await writeFile(join(wsDir, 'AGENTS.md'), 'stale-front-door', 'utf8');
+
+    // Without --upgrade: must fail and keep files intact.
+    await expect(execFile(process.execPath, [initWorkspacePath, wsDir, '--db', dbGzPath])).rejects.toThrow();
+    expect(await readFile(join(wsDir, 'AGENTS.md'), 'utf8')).toBe('stale-front-door');
+
+    // With --upgrade: refreshes system files and preserves all 5 user files byte-for-byte.
+    await execFile(process.execPath, [initWorkspacePath, wsDir, '--db', dbGzPath, '--upgrade']);
+    expect(await readFile(join(wsDir, 'AGENTS.md'), 'utf8')).toContain('TakePill 家庭用药安全工作台');
+    expect((await readFile(join(wsDir, 'data', 'workspace.json'))).equals(sentinelWorkspace)).toBe(true);
+    expect((await readFile(join(wsDir, 'reports', '2026-01-01-audit.md'))).equals(sentinelReport)).toBe(true);
+    expect((await readFile(join(wsDir, 'handoffs', '2026-01-01-handoff.md'))).equals(sentinelHandoff)).toBe(true);
+    expect((await readFile(join(wsDir, 'inbox', 'box.jpg'))).equals(sentinelInbox)).toBe(true);
+    expect((await readFile(join(wsDir, 'views', 'family-cabinet.md'))).equals(sentinelView)).toBe(true);
+
+    // End-to-end: launch the generated workspace's own server/server.mjs using mcp_config.json env.
+    const wsClient = new Client({ name: 'ws-e2e-client', version: '1.0.0' }, { capabilities: {} });
+    const wsTransport = new StdioClientTransport({
+      command: process.execPath,
+      args: serverCfg.args,
+      env: { ...process.env, ...serverCfg.env } as Record<string, string>,
+      stderr: 'pipe',
+    });
+    await wsClient.connect(wsTransport);
+    try {
+      const wsStatus = parseToolJson<{
+        database: { status: string };
+        workspace: { path: string; exists: boolean; valid: boolean };
+        summaryView: { configured: boolean; path: string; exists: boolean };
+      }>(await wsClient.callTool({ name: 'takepill_status', arguments: {} }));
+      expect(wsStatus.database.status).toBe('ready');
+      expect(resolve(wsStatus.workspace.path)).toBe(resolve(join(wsDir, 'data', 'workspace.json')));
+      expect(wsStatus.workspace.exists).toBe(true);
+      expect(wsStatus.workspace.valid).toBe(true);
+      expect(wsStatus.summaryView.configured).toBe(true);
+      expect(resolve(wsStatus.summaryView.path)).toBe(resolve(join(wsDir, 'views', 'family-cabinet.md')));
+      expect(wsStatus.summaryView.exists).toBe(true);
+    } finally {
+      await wsClient.close();
+    }
   });
 });
