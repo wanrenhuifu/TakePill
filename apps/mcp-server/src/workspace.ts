@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   analyzeCabinet,
   exceedsAuditBudget,
@@ -99,15 +99,48 @@ function describeCabinetItem(item: CabinetItem): string {
   return `${name}（${ingredients || '成分未填写'} · ${freq} · ${item.status ?? 'ACTIVE'}）`;
 }
 
+export interface WorkspacePatchManagerOptions {
+  readonly ttlMs?: number;
+  readonly maxPending?: number;
+  readonly persistPendingFile?: boolean;
+}
+
+function pendingFilePathFor(workspacePath: string): string {
+  return join(dirname(workspacePath), '.pending-patches.json');
+}
+
+function isValidPendingPatch(value: unknown): value is PendingPatch {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.token === 'string' &&
+    typeof item.workspacePath === 'string' &&
+    typeof item.expectedSha256 === 'string' &&
+    typeof item.nextJson === 'string' &&
+    typeof item.nextSha256 === 'string' &&
+    typeof item.profilesCount === 'number' &&
+    typeof item.cabinetItemsCount === 'number' &&
+    typeof item.expiresAtMs === 'number'
+  );
+}
+
 export class WorkspacePatchManager {
   private readonly secret = randomBytes(32);
   private readonly pending = new Map<string, PendingPatch>();
   private readonly ttlMs: number;
   private readonly maxPending: number;
+  private readonly persistPendingFile: boolean;
 
-  public constructor(ttlMs = 15 * 60_000, maxPending = 64) {
-    this.ttlMs = ttlMs;
-    this.maxPending = maxPending;
+  public constructor(ttlMsOrOptions: number | WorkspacePatchManagerOptions = 15 * 60_000, maxPending = 64) {
+    if (typeof ttlMsOrOptions === 'object') {
+      this.ttlMs = ttlMsOrOptions.ttlMs ?? 15 * 60_000;
+      this.maxPending = ttlMsOrOptions.maxPending ?? 64;
+      this.persistPendingFile = ttlMsOrOptions.persistPendingFile ?? false;
+    } else {
+      this.ttlMs = ttlMsOrOptions;
+      this.maxPending = maxPending;
+      this.persistPendingFile = false;
+    }
   }
 
   public preview(input: PreviewPatchInput) {
@@ -243,19 +276,13 @@ export class WorkspacePatchManager {
     const nextJson = JSON.stringify(nextWorkspace, null, 2);
     const nextSha256 = createHash('sha256').update(nextJson, 'utf8').digest('hex');
     const nowMs = Date.now();
-    this.pruneExpired(nowMs);
-    if (this.pending.size >= this.maxPending) {
-      const oldestKey = this.pending.keys().next().value;
-      if (oldestKey !== undefined) this.pending.delete(oldestKey);
-    }
-
     const expiresAtMs = nowMs + this.ttlMs;
     const nonce = randomUUID();
     const token = createHmac('sha256', this.secret)
       .update(`${nonce}\n${workspacePath}\n${current.sha256}\n${nextSha256}\n${expiresAtMs}`)
       .digest('hex');
 
-    this.pending.set(token, {
+    const record: PendingPatch = {
       token,
       workspacePath,
       expectedSha256: current.sha256,
@@ -264,7 +291,24 @@ export class WorkspacePatchManager {
       profilesCount: nextWorkspace.profiles.length,
       cabinetItemsCount: nextWorkspace.cabinetItems.length,
       expiresAtMs,
-    });
+    };
+
+    if (this.persistPendingFile) {
+      const store = await this.readPendingStore(workspacePath, nowMs);
+      while (store.size >= this.maxPending) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey !== undefined) store.delete(oldestKey);
+      }
+      store.set(token, record);
+      await this.writePendingStore(workspacePath, store);
+    } else {
+      this.pruneExpired(nowMs);
+      if (this.pending.size >= this.maxPending) {
+        const oldestKey = this.pending.keys().next().value;
+        if (oldestKey !== undefined) this.pending.delete(oldestKey);
+      }
+      this.pending.set(token, record);
+    }
 
     return {
       workspacePath,
@@ -293,8 +337,15 @@ export class WorkspacePatchManager {
       ? null
       : resolveSummaryViewPath(input.summaryViewPath);
     const nowMs = Date.now();
-    this.pruneExpired(nowMs);
-    const pending = this.pending.get(input.confirmationToken);
+    const pendingStore = this.persistPendingFile
+      ? await this.readPendingStore(workspacePath, nowMs)
+      : null;
+    if (!pendingStore) {
+      this.pruneExpired(nowMs);
+    }
+    const pending = pendingStore
+      ? pendingStore.get(input.confirmationToken)
+      : this.pending.get(input.confirmationToken);
     if (!pending) {
       throw new Error('未找到有效的确认令牌（可能已过期、已消费或属于其他进程），请重新预览变更。');
     }
@@ -328,7 +379,12 @@ export class WorkspacePatchManager {
       throw error;
     }
 
-    this.pending.delete(input.confirmationToken);
+    if (pendingStore) {
+      pendingStore.delete(input.confirmationToken);
+      await this.writePendingStore(workspacePath, pendingStore);
+    } else {
+      this.pending.delete(input.confirmationToken);
+    }
 
     let viewPath: string | null = null;
     const warnings: string[] = [];
@@ -364,6 +420,50 @@ export class WorkspacePatchManager {
   private pruneExpired(nowMs: number): void {
     for (const [key, item] of this.pending.entries()) {
       if (item.expiresAtMs <= nowMs) this.pending.delete(key);
+    }
+  }
+
+  private async readPendingStore(workspacePath: string, nowMs: number): Promise<Map<string, PendingPatch>> {
+    const filePath = pendingFilePathFor(workspacePath);
+    const store = new Map<string, PendingPatch>();
+    let raw: string;
+    try {
+      raw = await readFile(filePath, 'utf8');
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+        return store;
+      }
+      throw new Error(`无法读取待确认令牌缓存 ${filePath}：${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (isValidPendingPatch(entry) && entry.expiresAtMs > nowMs) {
+            store.set(entry.token, entry);
+          }
+        }
+      }
+    } catch {
+      // Corrupted pending token cache is discarded safely; workspace.json is untouched.
+    }
+    return store;
+  }
+
+  private async writePendingStore(workspacePath: string, store: Map<string, PendingPatch>): Promise<void> {
+    const filePath = pendingFilePathFor(workspacePath);
+    if (store.size === 0) {
+      await rm(filePath, { force: true }).catch(() => undefined);
+      return;
+    }
+    await mkdir(dirname(filePath), { recursive: true });
+    const tempPath = `${filePath}.tmp-${randomUUID()}`;
+    try {
+      await writeFile(tempPath, JSON.stringify([...store.values()], null, 2), 'utf8');
+      await rename(tempPath, filePath);
+    } catch (error) {
+      await rm(tempPath, { force: true }).catch(() => undefined);
+      throw error;
     }
   }
 }

@@ -7,42 +7,53 @@ import { build } from 'esbuild';
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(root, 'dist');
-const entryPoint = resolve(root, 'src', 'index.ts');
-const outFile = resolve(distDir, 'server.mjs');
 
 const sqlJsEntry = require.resolve('sql.js');
 const wasmSource = resolve(dirname(sqlJsEntry), 'sql-wasm.wasm');
 const wasmTarget = resolve(distDir, 'sql-wasm.wasm');
 
+const bannerJs = [
+  '#!/usr/bin/env node',
+  "import { createRequire as __takepillCreateRequire } from 'node:module';",
+  "import { dirname as __takepillDirname } from 'node:path';",
+  "import { fileURLToPath as __takepillFileURLToPath } from 'node:url';",
+  'const require = __takepillCreateRequire(import.meta.url);',
+  'const __filename = __takepillFileURLToPath(import.meta.url);',
+  'const __dirname = __takepillDirname(__filename);',
+].join('\n');
+
 await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
 
-await build({
-  entryPoints: [entryPoint],
-  outfile: outFile,
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node20',
-  sourcemap: false,
-  logLevel: 'warning',
-  banner: {
-    js: [
-      '#!/usr/bin/env node',
-      "import { createRequire as __takepillCreateRequire } from 'node:module';",
-      "import { dirname as __takepillDirname } from 'node:path';",
-      "import { fileURLToPath as __takepillFileURLToPath } from 'node:url';",
-      'const require = __takepillCreateRequire(import.meta.url);',
-      'const __filename = __takepillFileURLToPath(import.meta.url);',
-      'const __dirname = __takepillDirname(__filename);',
-    ].join('\n'),
-  },
-});
+await Promise.all([
+  build({
+    entryPoints: [resolve(root, 'src', 'index.ts')],
+    outfile: resolve(distDir, 'server.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    sourcemap: false,
+    logLevel: 'warning',
+    banner: { js: bannerJs },
+  }),
+  build({
+    entryPoints: [resolve(root, 'src', 'tool-cli.ts')],
+    outfile: resolve(distDir, 'tool.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    sourcemap: false,
+    logLevel: 'warning',
+    banner: { js: bannerJs },
+  }),
+]);
 
 await copyFile(wasmSource, wasmTarget);
 
 const files = (await readdir(distDir)).sort();
-const expected = ['server.mjs', 'sql-wasm.wasm'];
+const expected = ['server.mjs', 'sql-wasm.wasm', 'tool.mjs'];
 if (JSON.stringify(files) !== JSON.stringify(expected)) {
   throw new Error(`打包产物校验失败：期望仅包含 ${expected.join(', ')}，实际为 ${files.join(', ')}`);
 }

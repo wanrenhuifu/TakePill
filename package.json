@@ -3,6 +3,8 @@
   "private": true,
   "packageManager": "pnpm@12.18.0",
   "scripts": {
+    "build:engine": "pnpm --filter @takepill/mcp-server build",
+    "check:workshop": "node scripts/check-workshop.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

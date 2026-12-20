@@ -105,14 +105,14 @@ export function renderEmptyCabinetSummaryMarkdown(): string {
   return [
     '# 家庭成员与药箱总览',
     '',
-    '> 自动生成视图：权威数据以 `data/workspace.json` 为准，请勿直接手改本文件（不含 API Key 或模型配置）。',
+    '> 自动生成视图：权威数据以 `家庭药箱/workspace.json` 为准，请勿直接手改本文件（不含 API Key 或模型配置）。',
     '',
     '当前还没有已建档的家庭成员或药箱记录。',
     '',
-    '你可以直接用对话开始：',
+    '你可以直接对恢复子说：',
     '- 「帮我建一个爸爸的档案，65岁男性，肝肾正常，青霉素过敏」',
-    '- 「把桌面上导出的 TakePill Web 备份 JSON 导入到当前工作区」',
-    '- 把几盒药的照片放进 `inbox/` 后说：「帮我整理 `inbox/` 里的药盒照片」',
+    '- 「把桌面上导出的 TakePill Web 备份 JSON 导入进家庭药箱」',
+    '- 把药盒照片放进 `家庭药箱/随手记/` 后说：「帮我整理随手记里的药盒照片」',
     '- 「先跑一个感冒药叠加演示看看效果」',
     '',
     `> ${MANDATORY_DISCLAIMER}`,
@@ -128,12 +128,12 @@ export function renderCabinetSummaryMarkdown(
   const lines: string[] = [
     '# 家庭成员与药箱总览',
     '',
-    `> 自动生成视图：权威数据以 \`data/workspace.json\` 为准，请勿直接手改本文件。更新时间：${updatedAt} · 成员 ${workspace.profiles.length} 人 · 药品条目 ${workspace.cabinetItems.length} 条（不含 API Key 或模型配置）。`,
+    `> 自动生成视图：权威数据以 \`家庭药箱/workspace.json\` 为准，请勿直接手改本文件。更新时间：${updatedAt} · 成员 ${workspace.profiles.length} 人 · 药品条目 ${workspace.cabinetItems.length} 条（不含 API Key 或模型配置）。`,
     '',
   ];
 
   if (!workspace.profiles.length) {
-    lines.push('当前还没有已建档的家庭成员。请通过对话使用 `takepill_workspace_preview_patch` / `takepill_workspace_apply_patch` 新建成员档案。', '');
+    lines.push('当前还没有已建档的家庭成员，可以直接对恢复子说想先为哪位家人建档。', '');
     lines.push(`> ${MANDATORY_DISCLAIMER}`, '');
     return lines.join('\n');
   }
