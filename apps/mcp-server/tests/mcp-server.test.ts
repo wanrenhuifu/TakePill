@@ -92,13 +92,16 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
       const status = parseToolJson<{
         ruleVersion: string;
         database: { status: string; metadata?: { databaseVersion?: string }; manifestSummary?: { manifestVersion?: number } };
+        workspace: { path: string };
         summaryView: { configured: boolean; path: string | null; exists: boolean };
         disclaimer: string;
       }>(await conn.client.callTool({ name: 'takepill_status', arguments: {} }));
       expect(status.ruleVersion).toBe('2026.12-m1b.2');
       expect(status.database.status).toBe('ready');
       expect(status.database.metadata?.databaseVersion).toBe('db-v2-a3f05ef4f97f');
-      expect(status.summaryView).toEqual({ configured: false, path: null, exists: false });
+      expect(resolve(status.workspace.path)).toBe(resolve(repoRoot, '家庭药箱', 'workspace.json'));
+      expect(status.summaryView.configured).toBe(true);
+      expect(resolve(status.summaryView.path ?? '')).toBe(resolve(repoRoot, '家庭药箱', '全家药箱总览.md'));
       expect(status.disclaimer).toContain('急救服务');
 
       const cold = parseToolJson<{ state: { status: string; analysis?: { report: { overallRisk: string } } } }>(
@@ -662,11 +665,223 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
     expect(viewContent).toContain('爸爸');
     expect(viewContent).toContain('家庭药箱/workspace.json');
 
-    // Replaying consumed token in another process must fail.
+      // Replaying consumed token in another process must fail.
     await expect(
       execFile(process.execPath, [takepillToolPath, 'takepill_workspace_apply_patch', '--file', applyFile], {
         env: toolEnv,
       }),
     ).rejects.toThrow();
   }, 20_000);
+
+  it('fails closed without manifest, rejects tampered manifest, isolates TAKEPILL_DATA_DIR, blocks unsafe summaryViewPath, and serializes concurrent applies', async () => {
+    // 1. Missing manifest -> unavailable (fail-closed)
+    const noManifestDir = await makeTempDir('takepill-mcp-nomanifest-');
+    const soloDbGz = join(noManifestDir, 'takepill.db.gz');
+    await copyFile(dbGzPath, soloDbGz);
+    const missingManifest = await loadVerifiedDatabase({ cliDbPath: soloDbGz, moduleDir: distDir });
+    expect(missingManifest.status).toBe('unavailable');
+    if (missingManifest.status === 'unavailable') {
+      expect(missingManifest.reason).toContain('未找到配套的药库清单');
+    }
+
+    // 2. Tampered v1 manifest -> unavailable
+    const tamperManifestDir = await makeTempDir('takepill-mcp-badmanifest-');
+    const copyGz = join(tamperManifestDir, 'takepill.db.gz');
+    const copyManifest = join(tamperManifestDir, 'takepill.manifest.json');
+    await copyFile(dbGzPath, copyGz);
+    const parsedManifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    parsedManifest.builtAt = '2099-01-01T00:00:00.000Z';
+    await writeFile(copyManifest, JSON.stringify(parsedManifest, null, 2), 'utf8');
+    const badManifest = await loadVerifiedDatabase({ cliDbPath: copyGz, moduleDir: distDir });
+    expect(badManifest.status).toBe('unavailable');
+    if (badManifest.status === 'unavailable') {
+      expect(badManifest.reason).toContain('完整性校验失败');
+    }
+
+    // 3. TAKEPILL_DATA_DIR disables workshop auto-discovery
+    const isolatedDir = await makeTempDir('takepill-mcp-datadir-');
+    const isolatedConn = await connectClient(['--db', dbGzPath], {
+      TAKEPILL_DATA_DIR: isolatedDir,
+    });
+    try {
+      const status = parseToolJson<{
+        workspace: { path: string };
+        summaryView: { configured: boolean; path: string | null; exists: boolean };
+      }>(await isolatedConn.client.callTool({ name: 'takepill_status', arguments: {} }));
+      expect(resolve(status.workspace.path)).toBe(resolve(isolatedDir, 'workspace.json'));
+      expect(status.summaryView).toEqual({ configured: false, path: null, exists: false });
+
+      // 4. Protected or out-of-workspace summaryViewPath rejected during preview
+      const profile: FamilyProfile = {
+        id: 'member-lock',
+        displayName: '锁测试',
+        ageGroup: 'ADULT',
+        sex: 'MALE',
+        pregnancy: 'NOT_APPLICABLE',
+        breastfeeding: 'NOT_APPLICABLE',
+        liverFunction: 'NORMAL',
+        kidneyFunction: 'NORMAL',
+        allergies: { status: 'UNKNOWN' },
+        chronicConditions: { status: 'NONE_REPORTED' },
+      };
+      const protectedViewRes = await isolatedConn.client.callTool({
+        name: 'takepill_workspace_preview_patch',
+        arguments: {
+          createIfMissing: true,
+          summaryViewPath: join(isolatedDir, 'AGENTS.md'),
+          operations: [{ op: 'upsert_profile', profile }],
+        },
+      });
+      expect(protectedViewRes.isError).toBe(true);
+
+      const outsideDir = await makeTempDir('takepill-mcp-outside-');
+      const outsideViewRes = await isolatedConn.client.callTool({
+        name: 'takepill_workspace_preview_patch',
+        arguments: {
+          createIfMissing: true,
+          summaryViewPath: join(outsideDir, 'evil.md'),
+          operations: [{ op: 'upsert_profile', profile }],
+        },
+      });
+      expect(outsideViewRes.isError).toBe(true);
+
+      // 5. Concurrent double-apply: exactly one succeeds, one rejects, and .bak matches pre-patch bytes
+      const seedWs = join(isolatedDir, 'workspace.json');
+      const seedJson = JSON.stringify({
+        version: 1,
+        exportedAt: '2026-12-18T00:00:00Z',
+        profiles: [profile],
+        cabinetItems: [],
+      }, null, 2);
+      await writeFile(seedWs, seedJson, 'utf8');
+
+      const preview = parseToolJson<{ confirmationToken: string; expectedSha256: string }>(
+        await isolatedConn.client.callTool({
+          name: 'takepill_workspace_preview_patch',
+          arguments: {
+            operations: [{ op: 'upsert_profile', profile: { ...profile, displayName: '锁测试已更新' } }],
+          },
+        }),
+      );
+      const [first, second] = await Promise.all([
+        isolatedConn.client.callTool({
+          name: 'takepill_workspace_apply_patch',
+          arguments: {
+            confirmationToken: preview.confirmationToken,
+            expectedSha256: preview.expectedSha256,
+            userConfirmed: true,
+          },
+        }),
+        isolatedConn.client.callTool({
+          name: 'takepill_workspace_apply_patch',
+          arguments: {
+            confirmationToken: preview.confirmationToken,
+            expectedSha256: preview.expectedSha256,
+            userConfirmed: true,
+          },
+        }),
+      ]);
+      const successes = [first, second].filter((r) => !r.isError);
+      const failures = [first, second].filter((r) => r.isError);
+      expect(successes).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      expect(await readFile(`${seedWs}.bak`, 'utf8')).toBe(seedJson);
+    } finally {
+      await isolatedConn.close();
+    }
+  });
+
+  it('exposes confirmationBoundary, returns emergencyHandoverCard on acute block, and returns uncertaintyFallbackGuidance with trustPolicy support', async () => {
+    const stageBDir = await makeTempDir('takepill-mcp-stage-b-');
+    const wsPath = join(stageBDir, 'workspace.json');
+    const profile: FamilyProfile = {
+      id: 'stage-b-member',
+      displayName: '爸爸',
+      ageGroup: 'OLDER_ADULT',
+      sex: 'MALE',
+      pregnancy: 'NOT_APPLICABLE',
+      breastfeeding: 'NOT_APPLICABLE',
+      allergies: { status: 'REPORTED', entries: ['青霉素'] },
+      liverFunction: 'NORMAL',
+      kidneyFunction: 'NORMAL',
+      chronicConditions: { status: 'REPORTED', entries: ['高血压'] },
+      emergencyContacts: [{ name: '女儿', phone: '13800000000' }],
+    };
+    const item: CabinetItem = {
+      id: 'apap-memory',
+      profileId: profile.id,
+      productName: '白加黑（记忆）',
+      chineseGenericName: '白加黑',
+      category: 'MEDICATION',
+      frequency: { kind: 'DAILY', dosesPerDay: 2 },
+      contraindicationExcerpts: [],
+      ingredients: [{
+        labelName: '对乙酰氨基酚',
+        inn: 'acetaminophen',
+        rxcui: null,
+        dosePerIntake: { amount: 500, unit: 'mg' },
+        provenance: 'MODEL_MEMORY',
+      }],
+      confirmation: { cardId: 'card-stage-b', confirmedBy: 'USER', confirmedAt: '2026-12-24T00:00:00Z' },
+    };
+    await writeFile(wsPath, JSON.stringify({
+      version: 1,
+      exportedAt: '2026-12-24T00:00:00Z',
+      profiles: [profile],
+      cabinetItems: [item],
+    }, null, 2), 'utf8');
+
+    const conn = await connectClient(['--db', dbGzPath], {
+      TAKEPILL_WORKSPACE_PATH: wsPath,
+      TAKEPILL_SUMMARY_VIEW_PATH: join(stageBDir, '全家药箱总览.md'),
+    });
+    try {
+      const status = parseToolJson<{ confirmationBoundary?: string }>(
+        await conn.client.callTool({ name: 'takepill_status', arguments: {} }),
+      );
+      expect(status.confirmationBoundary).toContain('宿主工具审批机制');
+
+      const blocked = parseToolJson<{
+        status: string;
+        emergencyActionsHint?: string;
+        emergencyHandoverCard?: { plainTextForWeChat: string; emergencyContacts: { name: string }[] };
+      }>(
+        await conn.client.callTool({
+          name: 'takepill_pre_guardrail',
+          arguments: { input: '吃药后突然呼吸困难怎么办', profileId: profile.id },
+        }),
+      );
+      expect(blocked.status).toBe('BLOCKED');
+      expect(blocked.emergencyActionsHint).toContain('120');
+      expect(blocked.emergencyHandoverCard?.plainTextForWeChat).toContain('青霉素');
+      expect(blocked.emergencyHandoverCard?.emergencyContacts[0]?.name).toBe('女儿');
+
+      const audit = parseToolJson<{
+        report: { overallRisk: string };
+        uncertaintyFallbackGuidance?: { pharmacistQuestions: string[]; safestFallbackAction: string };
+      }>(
+        await conn.client.callTool({
+          name: 'takepill_audit_cabinet',
+          arguments: {
+            profileId: profile.id,
+            trustPolicy: {
+              policyVersion: '2026.12-trust.1',
+              verifiedProvenances: ['PACKAGE_INSERT_PHOTO', 'COMMERCIAL_DB'],
+              allowGreenFromModelMemory: false,
+              allowGreenFromUserVerbal: false,
+              allowLabelMaxDailyDoseFromPhoto: true,
+              supervisorEnabled: true,
+              supervisorTriggers: ['HIGH_RISK', 'UNKNOWN_RISK'],
+              modelEvalStatus: 'UNVERIFIED',
+            },
+          },
+        }),
+      );
+      expect(audit.report.overallRisk).toBe('UNKNOWN');
+      expect(audit.uncertaintyFallbackGuidance?.pharmacistQuestions).toHaveLength(3);
+      expect(audit.uncertaintyFallbackGuidance?.safestFallbackAction).toContain('暂停叠加');
+    } finally {
+      await conn.close();
+    }
+  });
 });

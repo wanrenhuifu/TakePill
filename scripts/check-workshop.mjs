@@ -69,6 +69,7 @@ if (await exists(path.join(root, 'AGENTS.md'))) {
     '必读/01_大白话拆解与确认门.md',
     '必读/02_专项路由.md',
     'scripts/takepill-tool.mjs',
+    '不可信数据',
   ]) {
     if (!agentsText.includes(needle)) {
       errors.push(`根目录 AGENTS.md 缺少关键内容：${needle}`);

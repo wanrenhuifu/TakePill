@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   analyzeCabinet,
@@ -17,7 +17,7 @@ import {
   type LocalWorkspaceBackup,
 } from '@takepill/shared';
 import { z } from 'zod';
-import { resolveSummaryViewPath, resolveWorkspacePath } from './paths.js';
+import { assertAllowedSummaryViewTarget, resolveSummaryViewPath, resolveWorkspacePath } from './paths.js';
 import { renderCabinetSummaryMarkdown } from './views.js';
 
 export const WorkspaceOperationSchema = z.discriminatedUnion('op', [
@@ -31,6 +31,7 @@ export type WorkspaceOperation = z.infer<typeof WorkspaceOperationSchema>;
 export interface ReadWorkspaceResult {
   readonly exists: boolean;
   readonly sha256: string;
+  readonly rawBytes: Buffer | null;
   readonly workspace: LocalWorkspaceBackup | null;
 }
 
@@ -40,7 +41,7 @@ export async function readWorkspaceFile(filePath: string): Promise<ReadWorkspace
     bytes = await readFile(filePath);
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-      return { exists: false, sha256: 'MISSING', workspace: null };
+      return { exists: false, sha256: 'MISSING', rawBytes: null, workspace: null };
     }
     throw new Error(`无法读取工作区文件 ${filePath}：${error instanceof Error ? error.message : String(error)}`);
   }
@@ -56,12 +57,13 @@ export async function readWorkspaceFile(filePath: string): Promise<ReadWorkspace
   if (!parsed.success) {
     throw new Error(`工作区文件 ${filePath} 不符合 TakePill 备份格式，已中止操作且未修改原文件。`);
   }
-  return { exists: true, sha256, workspace: parsed.data };
+  return { exists: true, sha256, rawBytes: bytes, workspace: parsed.data };
 }
 
 interface PendingPatch {
   readonly token: string;
   readonly workspacePath: string;
+  readonly summaryViewPath: string | null;
   readonly expectedSha256: string;
   readonly nextJson: string;
   readonly nextSha256: string;
@@ -72,6 +74,7 @@ interface PendingPatch {
 
 export interface PreviewPatchInput {
   readonly workspacePath?: string | undefined;
+  readonly summaryViewPath?: string | null | undefined;
   readonly operations: readonly WorkspaceOperation[];
   readonly createIfMissing?: boolean | undefined;
   readonly db: DatabaseReader | null;
@@ -109,12 +112,68 @@ function pendingFilePathFor(workspacePath: string): string {
   return join(dirname(workspacePath), '.pending-patches.json');
 }
 
+const inProcessWorkspaceQueues = new Map<string, Promise<unknown>>();
+const LOCK_RETRY_MS = 25;
+const LOCK_TIMEOUT_MS = 3_000;
+const STALE_LOCK_MS = 30_000;
+
+async function withWorkspaceLock<T>(workspacePath: string, fn: () => Promise<T>): Promise<T> {
+  const prev = inProcessWorkspaceQueues.get(workspacePath) ?? Promise.resolve();
+  let releaseQueue!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
+  const tail = prev.then(() => gate, () => gate);
+  inProcessWorkspaceQueues.set(workspacePath, tail);
+
+  await prev.catch(() => undefined);
+  const lockPath = `${workspacePath}.lock`;
+  let handle: FileHandle | null = null;
+  try {
+    await mkdir(dirname(workspacePath), { recursive: true });
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    while (!handle) {
+      try {
+        handle = await open(lockPath, 'wx');
+      } catch (error) {
+        if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'EEXIST') {
+          throw error;
+        }
+        try {
+          const st = await stat(lockPath);
+          if (Date.now() - st.mtimeMs > STALE_LOCK_MS) {
+            await rm(lockPath, { force: true }).catch(() => undefined);
+            continue;
+          }
+        } catch {
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`工作区正在被其他进程写入，等待锁超时：${workspacePath}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      }
+    }
+    return await fn();
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+      await rm(lockPath, { force: true }).catch(() => undefined);
+    }
+    releaseQueue();
+    if (inProcessWorkspaceQueues.get(workspacePath) === tail) {
+      inProcessWorkspaceQueues.delete(workspacePath);
+    }
+  }
+}
+
 function isValidPendingPatch(value: unknown): value is PendingPatch {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   return (
     typeof item.token === 'string' &&
     typeof item.workspacePath === 'string' &&
+    (item.summaryViewPath === null || typeof item.summaryViewPath === 'string') &&
     typeof item.expectedSha256 === 'string' &&
     typeof item.nextJson === 'string' &&
     typeof item.nextSha256 === 'string' &&
@@ -153,6 +212,13 @@ export class WorkspacePatchManager {
     }
     const operations = input.operations.map((op) => WorkspaceOperationSchema.parse(op));
     const workspacePath = resolveWorkspacePath(input.workspacePath);
+    const trustedEnvView = resolveSummaryViewPath(undefined);
+    const targetView = input.summaryViewPath === null
+      ? null
+      : resolveSummaryViewPath(input.summaryViewPath);
+    if (targetView) {
+      assertAllowedSummaryViewTarget(targetView, workspacePath, trustedEnvView);
+    }
     const current = await readWorkspaceFile(workspacePath);
     if (!current.exists && !input.createIfMissing) {
       throw new Error(`工作区文件不存在：${workspacePath}。若要新建工作区，请在预览时传入 createIfMissing: true。`);
@@ -279,12 +345,13 @@ export class WorkspacePatchManager {
     const expiresAtMs = nowMs + this.ttlMs;
     const nonce = randomUUID();
     const token = createHmac('sha256', this.secret)
-      .update(`${nonce}\n${workspacePath}\n${current.sha256}\n${nextSha256}\n${expiresAtMs}`)
+      .update(`${nonce}\n${workspacePath}\n${targetView ?? ''}\n${current.sha256}\n${nextSha256}\n${expiresAtMs}`)
       .digest('hex');
 
     const record: PendingPatch = {
       token,
       workspacePath,
+      summaryViewPath: targetView,
       expectedSha256: current.sha256,
       nextJson,
       nextSha256,
@@ -294,13 +361,15 @@ export class WorkspacePatchManager {
     };
 
     if (this.persistPendingFile) {
-      const store = await this.readPendingStore(workspacePath, nowMs);
-      while (store.size >= this.maxPending) {
-        const oldestKey = store.keys().next().value;
-        if (oldestKey !== undefined) store.delete(oldestKey);
-      }
-      store.set(token, record);
-      await this.writePendingStore(workspacePath, store);
+      await withWorkspaceLock(workspacePath, async () => {
+        const store = await this.readPendingStore(workspacePath, nowMs);
+        while (store.size >= this.maxPending) {
+          const oldestKey = store.keys().next().value;
+          if (oldestKey !== undefined) store.delete(oldestKey);
+        }
+        store.set(token, record);
+        await this.writePendingStore(workspacePath, store);
+      });
     } else {
       this.pruneExpired(nowMs);
       if (this.pending.size >= this.maxPending) {
@@ -312,6 +381,7 @@ export class WorkspacePatchManager {
 
     return {
       workspacePath,
+      summaryViewPath: targetView,
       fileExists: current.exists,
       expectedSha256: current.sha256,
       nextSha256,
@@ -333,88 +403,104 @@ export class WorkspacePatchManager {
       throw new Error('写操作必须先获得用户明确确认（userConfirmed 必须为 true）。');
     }
     const workspacePath = resolveWorkspacePath(input.workspacePath);
-    const targetView = input.summaryViewPath === null
-      ? null
-      : resolveSummaryViewPath(input.summaryViewPath);
-    const nowMs = Date.now();
-    const pendingStore = this.persistPendingFile
-      ? await this.readPendingStore(workspacePath, nowMs)
-      : null;
-    if (!pendingStore) {
-      this.pruneExpired(nowMs);
-    }
-    const pending = pendingStore
-      ? pendingStore.get(input.confirmationToken)
-      : this.pending.get(input.confirmationToken);
-    if (!pending) {
-      throw new Error('未找到有效的确认令牌（可能已过期、已消费或属于其他进程），请重新预览变更。');
-    }
-    if (pending.workspacePath !== workspacePath) {
-      throw new Error('目标工作区路径与预览时不一致，已拒绝写入，请重新预览。');
-    }
-    if (pending.expectedSha256 !== input.expectedSha256) {
-      throw new Error('expectedSha256 与预览基准不一致，已拒绝写入，请重新预览。');
-    }
+    const requestedView = input.summaryViewPath === undefined
+      ? undefined
+      : input.summaryViewPath === null
+        ? null
+        : resolveSummaryViewPath(input.summaryViewPath);
 
-    const current = await readWorkspaceFile(workspacePath);
-    if (current.sha256 !== pending.expectedSha256) {
-      throw new Error('工作区文件在预览后已被修改，已拒绝覆盖，请重新读取并预览变更。');
-    }
-
-    const parsedNext = LocalWorkspaceBackupSchema.parse(JSON.parse(pending.nextJson));
-
-    await mkdir(dirname(workspacePath), { recursive: true });
-    let backupPath: string | null = null;
-    if (current.exists) {
-      backupPath = `${workspacePath}.bak`;
-      await writeFile(backupPath, await readFile(workspacePath));
-    }
-
-    const tempPath = `${workspacePath}.tmp-${randomUUID()}`;
-    try {
-      await writeFile(tempPath, pending.nextJson, 'utf8');
-      await rename(tempPath, workspacePath);
-    } catch (error) {
-      await rm(tempPath, { force: true }).catch(() => undefined);
-      throw error;
-    }
-
-    if (pendingStore) {
-      pendingStore.delete(input.confirmationToken);
-      await this.writePendingStore(workspacePath, pendingStore);
-    } else {
-      this.pending.delete(input.confirmationToken);
-    }
-
-    let viewPath: string | null = null;
-    const warnings: string[] = [];
-    if (targetView) {
-      const viewTemp = `${targetView}.tmp-${randomUUID()}`;
-      try {
-        await mkdir(dirname(targetView), { recursive: true });
-        await writeFile(viewTemp, renderCabinetSummaryMarkdown(parsedNext, { updatedAt: parsedNext.exportedAt }), 'utf8');
-        await rename(viewTemp, targetView);
-        viewPath = targetView;
-      } catch (error) {
-        await rm(viewTemp, { force: true }).catch(() => undefined);
-        warnings.push(
-          `主数据 workspace.json 已成功保存，但更新只读汇总视图 ${targetView} 失败：${error instanceof Error ? error.message : String(error)}`,
-        );
+    return withWorkspaceLock(workspacePath, async () => {
+      const nowMs = Date.now();
+      const pendingStore = this.persistPendingFile
+        ? await this.readPendingStore(workspacePath, nowMs)
+        : null;
+      if (!pendingStore) {
+        this.pruneExpired(nowMs);
       }
-    }
+      const pending = pendingStore
+        ? pendingStore.get(input.confirmationToken)
+        : this.pending.get(input.confirmationToken);
+      if (!pending) {
+        throw new Error('未找到有效的确认令牌（可能已过期、已消费或属于其他进程），请重新预览变更。');
+      }
+      if (pending.workspacePath !== workspacePath) {
+        throw new Error('目标工作区路径与预览时不一致，已拒绝写入，请重新预览。');
+      }
+      if (pending.expectedSha256 !== input.expectedSha256) {
+        throw new Error('expectedSha256 与预览基准不一致，已拒绝写入，请重新预览。');
+      }
+      if (requestedView !== undefined && requestedView !== pending.summaryViewPath) {
+        throw new Error('汇总视图路径与预览时不一致，已拒绝写入，请重新预览。');
+      }
+      const targetView = pending.summaryViewPath;
 
-    return {
-      applied: true,
-      workspacePath,
-      backupPath,
-      viewPath,
-      warnings,
-      previousSha256: pending.expectedSha256,
-      newSha256: pending.nextSha256,
-      profilesCount: pending.profilesCount,
-      cabinetItemsCount: pending.cabinetItemsCount,
-      disclaimer: MANDATORY_DISCLAIMER,
-    };
+      const current = await readWorkspaceFile(workspacePath);
+      if (current.sha256 !== pending.expectedSha256) {
+        throw new Error('工作区文件在预览后已被修改，已拒绝覆盖，请重新读取并预览变更。');
+      }
+
+      const parsedNext = LocalWorkspaceBackupSchema.parse(JSON.parse(pending.nextJson));
+
+      await mkdir(dirname(workspacePath), { recursive: true });
+      let backupPath: string | null = null;
+      if (current.exists && current.rawBytes !== null) {
+        backupPath = `${workspacePath}.bak`;
+        const backupTemp = `${backupPath}.tmp-${randomUUID()}`;
+        try {
+          await writeFile(backupTemp, current.rawBytes);
+          await rename(backupTemp, backupPath);
+        } catch (error) {
+          await rm(backupTemp, { force: true }).catch(() => undefined);
+          throw error;
+        }
+      }
+
+      const tempPath = `${workspacePath}.tmp-${randomUUID()}`;
+      try {
+        await writeFile(tempPath, pending.nextJson, 'utf8');
+        await rename(tempPath, workspacePath);
+      } catch (error) {
+        await rm(tempPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
+
+      if (pendingStore) {
+        pendingStore.delete(input.confirmationToken);
+        await this.writePendingStore(workspacePath, pendingStore);
+      } else {
+        this.pending.delete(input.confirmationToken);
+      }
+
+      let viewPath: string | null = null;
+      const warnings: string[] = [];
+      if (targetView) {
+        const viewTemp = `${targetView}.tmp-${randomUUID()}`;
+        try {
+          await mkdir(dirname(targetView), { recursive: true });
+          await writeFile(viewTemp, renderCabinetSummaryMarkdown(parsedNext, { updatedAt: parsedNext.exportedAt }), 'utf8');
+          await rename(viewTemp, targetView);
+          viewPath = targetView;
+        } catch (error) {
+          await rm(viewTemp, { force: true }).catch(() => undefined);
+          warnings.push(
+            `主数据 workspace.json 已成功保存，但更新只读汇总视图 ${targetView} 失败：${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+
+      return {
+        applied: true,
+        workspacePath,
+        backupPath,
+        viewPath,
+        warnings,
+        previousSha256: pending.expectedSha256,
+        newSha256: pending.nextSha256,
+        profilesCount: pending.profilesCount,
+        cabinetItemsCount: pending.cabinetItemsCount,
+        disclaimer: MANDATORY_DISCLAIMER,
+      };
+    });
   }
 
   private pruneExpired(nowMs: number): void {

@@ -56,6 +56,7 @@ function parseArgs(argv: readonly string[]): ParsedRunnerArgs {
       i += 1;
     } else if (arg.startsWith('--db=')) {
       cliDbPath = arg.slice(5);
+      if (!cliDbPath) throw new Error('参数 --db= 不能为空。');
     } else if (arg.startsWith('-')) {
       throw new Error(`未知参数：${arg}`);
     } else if (toolName === null) {
@@ -111,7 +112,7 @@ async function main(): Promise<void> {
     ? { status: 'unavailable', reason: '该工具无需加载本地药库。', checkedPaths: [], manifestPath: null }
     : await loadVerifiedDatabase({ cliDbPath: parsed.cliDbPath, moduleDir });
   const patchManager = new WorkspacePatchManager({
-    persistPendingFile: process.env.TAKEPILL_PENDING_STORE === 'file',
+    persistPendingFile: process.env.TAKEPILL_PENDING_STORE !== 'memory',
   });
 
   try {

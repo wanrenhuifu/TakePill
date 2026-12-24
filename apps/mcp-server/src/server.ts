@@ -35,7 +35,9 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
     { name: 'takepill-safety', version: '0.1.0' },
     { capabilities: { tools: {} } },
   );
-  const patchManager = context.patchManager ?? new WorkspacePatchManager();
+  const patchManager = context.patchManager ?? new WorkspacePatchManager({
+    persistPendingFile: process.env.TAKEPILL_PENDING_STORE === 'file',
+  });
   const toolContext = { database: context.database, patchManager };
 
   const invoke = async (name: string, args: Record<string, unknown>) => {
@@ -182,6 +184,7 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
       description: '在内存中校验对家庭成员/药箱 JSON（LocalWorkspaceBackupSchema）的增删改，计算风险变化并返回 diff 与一次性 confirmationToken；绝不写入主数据。',
       inputSchema: {
         workspacePath: z.string().optional().describe('目标工作区 JSON 绝对路径；省略时使用默认本机路径。'),
+        summaryViewPath: z.string().nullable().optional().describe('可选覆写汇总视图 .md 绝对路径（传 null 禁用同步）；默认读取 TAKEPILL_SUMMARY_VIEW_PATH 或工坊总览。'),
         operations: z.array(z.record(z.string(), z.unknown())).min(1).describe('操作列表（upsert_profile / remove_profile / upsert_cabinet_item / remove_cabinet_item）。'),
         createIfMissing: z.boolean().optional().describe('目标文件不存在时是否允许预览新建，默认 false。'),
         now: z.string().optional().describe('可选 ISO-8601 时间戳。'),
@@ -214,7 +217,7 @@ export function createTakePillMcpServer(context: TakePillMcpContext): McpServer 
         confirmationToken: z.string().min(1).describe('由 takepill_workspace_preview_patch 返回的一次性令牌。'),
         expectedSha256: z.string().min(1).describe('由预览返回的原文件 SHA-256（不存在时为 MISSING）。'),
         userConfirmed: z.boolean().describe('必须为 true，且仅可在用户本轮明确确认后传入。'),
-        summaryViewPath: z.string().optional().describe('可选覆写汇总视图 .md 绝对路径；默认读取 TAKEPILL_SUMMARY_VIEW_PATH。'),
+        summaryViewPath: z.string().nullable().optional().describe('可选校验汇总视图 .md 绝对路径（须与预览一致）；省略时使用预览锁定的目标。'),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },

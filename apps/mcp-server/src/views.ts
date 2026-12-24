@@ -76,6 +76,14 @@ function itemDisplayName(item: CabinetItem): string {
   return item.productName ?? item.chineseGenericName ?? item.id;
 }
 
+const PROVENANCE_VIEW_LABELS: Record<NonNullable<CabinetItem['ingredients'][number]['provenance']>, string> = {
+  PACKAGE_INSERT_PHOTO: '拍说明书核实',
+  COMMERCIAL_DB: '商业库核实',
+  MODEL_MEMORY: '模型记忆·未核实',
+  USER_VERBAL: '用户口述·未核实',
+  UNKNOWN: '来源待核实',
+};
+
 function formatIngredients(item: CabinetItem): string {
   if (!item.ingredients.length) return '成分待核对';
   return item.ingredients
@@ -83,7 +91,8 @@ function formatIngredients(item: CabinetItem): string {
       const name = ing.labelName && ing.inn && ing.labelName !== ing.inn
         ? `${ing.labelName}（${ing.inn}）`
         : ing.labelName ?? ing.inn ?? `RxCUI ${ing.rxcui}`;
-      return ing.dosePerIntake ? `${name} ${ing.dosePerIntake.amount} ${ing.dosePerIntake.unit}/次` : `${name}（剂量未知）`;
+      const provTag = ing.provenance ? ` [${PROVENANCE_VIEW_LABELS[ing.provenance]}]` : '';
+      return ing.dosePerIntake ? `${name}${provTag} ${ing.dosePerIntake.amount} ${ing.dosePerIntake.unit}/次` : `${name}${provTag}（剂量未知）`;
     })
     .join('；');
 }

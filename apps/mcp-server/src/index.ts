@@ -74,8 +74,8 @@ async function main(): Promise<void> {
     }
   };
 
-  process.once('SIGINT', () => { void shutdown().then(() => process.exit(0)); });
-  process.once('SIGTERM', () => { void shutdown().then(() => process.exit(0)); });
+  process.once('SIGINT', () => { void shutdown().then(() => process.exit(0), () => process.exit(1)); });
+  process.once('SIGTERM', () => { void shutdown().then(() => process.exit(0), () => process.exit(1)); });
 
   await server.connect(transport);
 }

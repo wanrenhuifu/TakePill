@@ -4,7 +4,9 @@ import { access } from 'node:fs/promises';
 import {
   analyzeCabinetAudit,
   analyzeQuickCheck,
+  buildEmergencyHandoverCard,
   buildHandoffSnapshot,
+  buildUncertaintyFallbackGuidance,
   deriveSpacingRecommendations,
   exceedsAuditBudget,
   inspectPreGuardrail,
@@ -23,6 +25,7 @@ import {
   HandoffShareFieldsSchema,
   NonBlankTextSchema,
   TimestampSchema,
+  TrustPolicySchema,
   type AnalysisResult,
   type CabinetItem,
   type FamilyProfile,
@@ -129,7 +132,23 @@ async function resolveProfileAndCabinet(options: {
   readonly cabinet?: readonly Record<string, unknown>[] | undefined;
 }): Promise<{ readonly profile?: FamilyProfile; readonly cabinet: CabinetItem[] }> {
   if (options.cabinet !== undefined) {
-    const profile = options.profile ? FamilyProfileSchema.parse(options.profile) : undefined;
+    let profile: FamilyProfile | undefined;
+    if (options.profile) {
+      profile = FamilyProfileSchema.parse(options.profile);
+      if (profile.id !== options.profileId) {
+        throw new Error(`传入的成员档案 ID（${profile.id}）与目标 profileId（${options.profileId}）不一致。`);
+      }
+    } else {
+      try {
+        const targetPath = resolveWorkspacePath(options.workspacePath);
+        const loaded = await readWorkspaceFile(targetPath);
+        if (loaded.exists && loaded.workspace) {
+          profile = loaded.workspace.profiles.find((p) => p.id === options.profileId);
+        }
+      } catch {
+        // Non-fatal fallback when explicit cabinet snapshot is supplied without a readable workspace.
+      }
+    }
     const cabinet = options.cabinet.map((item) => CabinetItemSchema.parse(item));
     return { ...(profile ? { profile } : {}), cabinet };
   }
@@ -144,6 +163,9 @@ async function resolveProfileAndCabinet(options: {
     throw new Error(`在工作区 ${targetPath} 中未找到成员档案：${options.profileId}`);
   }
   const profile = options.profile ? FamilyProfileSchema.parse(options.profile) : foundProfile;
+  if (profile.id !== options.profileId) {
+    throw new Error(`传入的成员档案 ID（${profile.id}）与目标 profileId（${options.profileId}）不一致。`);
+  }
   const cabinet = loaded.workspace.cabinetItems.filter(
     (item) => item.profileId === options.profileId && item.status !== 'STOPPED',
   );
@@ -157,6 +179,7 @@ const StatusArgsSchema = z.object({
 const PreGuardrailArgsSchema = z.object({
   input: z.string().min(1),
   profileId: z.string().optional(),
+  workspacePath: z.string().optional(),
 });
 
 const LookupDrugArgsSchema = z.object({
@@ -170,6 +193,7 @@ const AuditCabinetArgsSchema = z.object({
   profile: z.record(z.string(), z.unknown()).optional(),
   cabinet: z.array(z.record(z.string(), z.unknown())).optional(),
   calculatedAt: z.string().optional(),
+  trustPolicy: z.record(z.string(), z.unknown()).optional(),
 });
 
 const QuickCheckArgsSchema = z.object({
@@ -181,6 +205,7 @@ const QuickCheckArgsSchema = z.object({
   profile: z.record(z.string(), z.unknown()).optional(),
   cabinet: z.array(z.record(z.string(), z.unknown())).optional(),
   calculatedAt: z.string().optional(),
+  trustPolicy: z.record(z.string(), z.unknown()).optional(),
 });
 
 const DeriveSpacingArgsSchema = z.object({
@@ -213,6 +238,7 @@ const RunDemoArgsSchema = z.object({
 
 const PreviewPatchArgsSchema = z.object({
   workspacePath: z.string().optional(),
+  summaryViewPath: z.string().nullable().optional(),
   operations: z.array(z.record(z.string(), z.unknown())).min(1),
   createIfMissing: z.boolean().optional(),
   now: z.string().optional(),
@@ -223,7 +249,7 @@ const ApplyPatchArgsSchema = z.object({
   confirmationToken: z.string().min(1),
   expectedSha256: z.string().min(1),
   userConfirmed: z.boolean(),
-  summaryViewPath: z.string().optional(),
+  summaryViewPath: z.string().nullable().optional(),
 });
 
 export async function executeTakePillTool(
@@ -294,17 +320,46 @@ export async function executeTakePillTool(
           path: configuredViewPath,
           exists: summaryViewExists,
         },
+        confirmationBoundary: '文件夹模式下工具写入采用 preview→apply 一次性令牌，但人工确认依赖宿主工具审批机制；如需界面级强制确认请使用 TakePill Web/客户端。',
         disclaimer: MANDATORY_DISCLAIMER,
       };
     }
 
     case 'takepill_pre_guardrail': {
-      const { input, profileId } = PreGuardrailArgsSchema.parse(argsObj);
+      const { input, profileId, workspacePath } = PreGuardrailArgsSchema.parse(argsObj);
+      const cleanInput = NonBlankTextSchema.parse(input);
       const state = inspectPreGuardrail(
         randomUUID(),
         profileId?.trim() || 'anonymous',
-        NonBlankTextSchema.parse(input),
+        cleanInput,
       );
+      if (state.status === 'BLOCKED') {
+        let emergencyHandoverCard;
+        if (profileId?.trim()) {
+          try {
+            const targetPath = resolveWorkspacePath(workspacePath);
+            const loaded = await readWorkspaceFile(targetPath);
+            const matchedProfile = loaded.workspace?.profiles.find((p) => p.id === profileId.trim());
+            if (matchedProfile && loaded.workspace) {
+              const memberCabinet = loaded.workspace.cabinetItems.filter((item) => item.profileId === matchedProfile.id);
+              emergencyHandoverCard = buildEmergencyHandoverCard({
+                profile: matchedProfile,
+                cabinet: memberCabinet,
+                reason: state.reason,
+                triggerSummary: cleanInput,
+              });
+            }
+          } catch {
+            // Non-fatal: still return the blocked guardrail state and emergency hint.
+          }
+        }
+        return {
+          ...state,
+          emergencyActionsHint: '请立即拨打 120（仅唤起拨号盘）或联系紧急联系人，切勿等待 AI 回答。',
+          ...(emergencyHandoverCard ? { emergencyHandoverCard } : {}),
+          disclaimer: MANDATORY_DISCLAIMER,
+        };
+      }
       return { ...state, disclaimer: MANDATORY_DISCLAIMER };
     }
 
@@ -333,7 +388,7 @@ export async function executeTakePillTool(
     }
 
     case 'takepill_audit_cabinet': {
-      const { workspacePath, profileId, profile, cabinet, calculatedAt } = AuditCabinetArgsSchema.parse(argsObj);
+      const { workspacePath, profileId, profile, cabinet, calculatedAt, trustPolicy } = AuditCabinetArgsSchema.parse(argsObj);
       if (context.database.status !== 'ready') {
         throw new Error(context.database.reason);
       }
@@ -344,24 +399,33 @@ export async function executeTakePillTool(
         throw new Error('药箱超过单次核对上限（50 条在用药品或 100 项成分），无法生成完整体检报告，请携带清单咨询药师。');
       }
       const parsedCalculatedAt = calculatedAt !== undefined ? TimestampSchema.parse(calculatedAt) : undefined;
+      const parsedTrustPolicy = trustPolicy !== undefined ? TrustPolicySchema.parse(trustPolicy) : undefined;
       const result = analyzeCabinetAudit(
         {
           profileId: cleanProfileId,
           ...(resolved.profile ? { profile: resolved.profile } : {}),
           cabinet: activeCabinet,
           ...(parsedCalculatedAt ? { calculatedAt: parsedCalculatedAt } : {}),
+          ...(parsedTrustPolicy ? { trustPolicy: parsedTrustPolicy } : {}),
         },
         context.database.db,
       );
+      const hasUnknown = result.report.overallRisk === 'UNKNOWN'
+        || result.report.findings.some((finding) => finding.assessment.level === 'UNKNOWN')
+        || result.report.dailyDoses.some((dose) => dose.status === 'UNKNOWN');
+      const uncertaintyFallbackGuidance = hasUnknown
+        ? buildUncertaintyFallbackGuidance({ report: result.report, evidence: result.evidence })
+        : undefined;
       return {
         ...result,
+        ...(uncertaintyFallbackGuidance ? { uncertaintyFallbackGuidance } : {}),
         markdown: renderAuditReportMarkdown(result, resolved.profile),
         disclaimer: MANDATORY_DISCLAIMER,
       };
     }
 
     case 'takepill_quick_check': {
-      const { workspacePath, profileId, source, candidateId, candidate, profile, cabinet, calculatedAt } =
+      const { workspacePath, profileId, source, candidateId, candidate, profile, cabinet, calculatedAt, trustPolicy } =
         QuickCheckArgsSchema.parse(argsObj);
       if (context.database.status !== 'ready') {
         throw new Error(context.database.reason);
@@ -378,6 +442,7 @@ export async function executeTakePillTool(
         throw new Error('加上候选药品后超过单次核对上限（50 条药品或 100 项成分），无法生成买前完整报告。');
       }
       const parsedCalculatedAt = calculatedAt !== undefined ? TimestampSchema.parse(calculatedAt) : undefined;
+      const parsedTrustPolicy = trustPolicy !== undefined ? TrustPolicySchema.parse(trustPolicy) : undefined;
       const result = analyzeQuickCheck(
         {
           profileId: cleanProfileId,
@@ -385,12 +450,23 @@ export async function executeTakePillTool(
           ...(candidateId ? { candidateId: EntityIdSchema.parse(candidateId) } : {}),
           ...(resolved.profile ? { profile: resolved.profile } : {}),
           ...(parsedCalculatedAt ? { calculatedAt: parsedCalculatedAt } : {}),
+          ...(parsedTrustPolicy ? { trustPolicy: parsedTrustPolicy } : {}),
         },
         confirmedCandidate,
         activeCabinet,
         context.database.db,
       );
-      return { ...result, disclaimer: MANDATORY_DISCLAIMER };
+      const hasUnknown = result.report.overallRisk === 'UNKNOWN'
+        || result.report.findings.some((finding) => finding.assessment.level === 'UNKNOWN')
+        || result.report.dailyDoses.some((dose) => dose.status === 'UNKNOWN');
+      const uncertaintyFallbackGuidance = hasUnknown
+        ? buildUncertaintyFallbackGuidance({ report: result.report, evidence: result.evidence })
+        : undefined;
+      return {
+        ...result,
+        ...(uncertaintyFallbackGuidance ? { uncertaintyFallbackGuidance } : {}),
+        disclaimer: MANDATORY_DISCLAIMER,
+      };
     }
 
     case 'takepill_derive_spacing': {
@@ -515,10 +591,11 @@ export async function executeTakePillTool(
     }
 
     case 'takepill_workspace_preview_patch': {
-      const { workspacePath, operations, createIfMissing, now } = PreviewPatchArgsSchema.parse(argsObj);
+      const { workspacePath, summaryViewPath, operations, createIfMissing, now } = PreviewPatchArgsSchema.parse(argsObj);
       const parsedOps = operations.map((op) => WorkspaceOperationSchema.parse(op));
       return context.patchManager.preview({
         workspacePath,
+        summaryViewPath,
         operations: parsedOps,
         createIfMissing,
         db: context.database.status === 'ready' ? context.database.db : null,
