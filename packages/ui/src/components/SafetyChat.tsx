@@ -311,7 +311,7 @@ export function SafetyChat({ input, setInput, onSend, onImage, state, messages, 
         <p>{subtitle ?? (demo ? '用模拟药箱体验本地检查，不写入正式药箱。' : '核对药物搭配、重复成分，或整理家人的用药清单。')}</p>
         {summary}
       </div>
-      <img className="medicine-kit" src="/medicine-kit.svg" width="320" height="198" alt="" />
+      <img className="medicine-kit" src="./medicine-kit.svg" width="320" height="198" alt="" />
     </header> : <>
       <h1 className="sr-only">{heading}</h1>
       {state && <ol className="phase-strip" aria-label="六步执行进度">{phaseLabels.map((label, index) => <li className={`phase ${index < current || state.status === 'COMPLETE' ? 'phase-done' : index === current ? 'phase-active' : ''}`} key={label} aria-current={index === current ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>}

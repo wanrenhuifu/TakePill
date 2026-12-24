@@ -8,6 +8,7 @@ const desktopRoot = resolve(ROOT, 'apps/desktop');
 const resourcesDir = resolve(desktopRoot, 'resources');
 const rendererAssetsDir = resolve(desktopRoot, 'src/renderer/public/assets');
 const iconSource = resolve(ROOT, 'apps/web-edge/public/icons/icon-512.png');
+const kitSvgSource = resolve(ROOT, 'apps/web-edge/public/medicine-kit.svg');
 
 const jsSource = createRequire(import.meta.url).resolve('sql.js/dist/sql-wasm.js');
 const wasmSource = resolve(dirname(jsSource), 'sql-wasm.wasm');
@@ -56,6 +57,7 @@ export async function prepareDesktopAssets(
   await copyFile(wasmSource, resolve(targetResourcesDir, 'sql-wasm.wasm'));
   await copyFile(iconSource, resolve(targetResourcesDir, 'icon.png'));
   await copyFile(jsSource, resolve(targetRendererAssetsDir, 'sql-wasm.js'));
+  await copyFile(kitSvgSource, resolve(dirname(targetRendererAssetsDir), 'medicine-kit.svg'));
 
   console.log(`Prepared desktop assets: takepill.db.gz (${gz.length} bytes), manifest, sql-wasm, icon`);
 }

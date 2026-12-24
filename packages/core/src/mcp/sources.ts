@@ -793,7 +793,7 @@ export async function probeMcpEndpoint(
   options: ProbeMcpEndpointOptions = {},
 ): Promise<{ readonly protocolVersion: string; readonly sessionId?: string }> {
   const url = validateMcpEndpoint(endpoint);
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const fetchImpl: typeof globalThis.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const timeoutMs = options.timeoutMs ?? 5_000;
   const maxBytes = options.maxBytes ?? MAX_EXTERNAL_RESPONSE_BYTES;
   const { signal, cleanup } = combineAbortSignals(timeoutMs, options.signal);
@@ -836,7 +836,7 @@ export async function probeMcpEndpoint(
  * Sends only the drug/ingredient query (never profileId, member history, cabinet, or keys).
  */
 export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): SourceEvidenceAdapter {
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const fetchImpl: typeof globalThis.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
   const allowedTools = new Set(options.allowedToolNames ?? DEFAULT_MCP_TOOL_ALLOWLIST);
   const now = options.now ?? (() => new Date().toISOString());

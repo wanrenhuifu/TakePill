@@ -111,13 +111,15 @@ function serializeResponseData(data: unknown): string {
   return JSON.stringify(data);
 }
 
+const boundGlobalFetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init);
+
 export class CapacitorDrugDbStorageAdapter implements StorageAdapter {
   private readonly fetchFn: typeof globalThis.fetch;
 
   public constructor(
     private readonly dbUrl = './assets/takepill.db.gz',
     private readonly manifestUrl = './assets/takepill.manifest.json',
-    fetchFn: typeof globalThis.fetch = globalThis.fetch,
+    fetchFn: typeof globalThis.fetch = boundGlobalFetch,
   ) {
     this.fetchFn = fetchFn;
   }
@@ -229,7 +231,7 @@ function validateWebDavUrl(rawUrl: string): URL {
 
 export function createCapacitorWebDavFetch(deps: CapacitorAdapterDeps = {}): typeof globalThis.fetch {
   const isNative = deps.isNative ?? defaultIsNative;
-  const webFetch = deps.fetchFn ?? globalThis.fetch;
+  const webFetch = deps.fetchFn ?? boundGlobalFetch;
   const capHttpRequest = deps.capHttpRequest ?? ((options) => CapacitorHttp.request(options));
 
   return async (input, init) => {

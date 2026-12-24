@@ -277,7 +277,7 @@ export async function createModelClient(
   const mode = options?.mode ?? (typeof window !== 'undefined' ? 'browser' : 'server');
   const proxyPath = options?.proxyPath ?? PROXY_PATH;
   const timeoutMs = options?.timeoutMs ?? 30_000;
-  const baseFetch = options?.fetch ?? globalThis.fetch;
+  const baseFetch: typeof globalThis.fetch = options?.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   const slot = resolveModelSlot(settings, capability);
   if (!slot) {

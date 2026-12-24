@@ -48,6 +48,33 @@ describe('Capacitor mobile adapters', () => {
     await expect(badAdapter.loadDrugDatabase()).rejects.toThrow(/SHA-256/);
   });
 
+  it('keeps globalThis receiver bound when using default fetch in strict WebView environments', async () => {
+    const gzBytes = new Uint8Array(await readFile(resolve(assetsDir, 'takepill.db.gz')));
+    const manifestBytes = await readFile(resolve(assetsDir, 'takepill.manifest.json'), 'utf8');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = function strictWindowFetch(this: unknown, input: string | URL | Request) {
+      if (this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      const url = String(input);
+      if (url.endsWith('.manifest.json')) {
+        return Promise.resolve(new Response(manifestBytes, { status: 200, headers: { 'content-type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(gzBytes, { status: 200, headers: { 'content-type': 'application/gzip' } }));
+    } as typeof globalThis.fetch;
+    try {
+      const adapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz', './assets/takepill.manifest.json');
+      const sqliteBytes = await adapter.loadDrugDatabase();
+      expect(new TextDecoder().decode(sqliteBytes.slice(0, 15))).toBe('SQLite format 3');
+
+      const webDavFetch = createCapacitorWebDavFetch({ isNative: () => false });
+      const resp = await webDavFetch('https://dav.example.com/takepill/takepill.manifest.json', { method: 'GET' });
+      expect(resp.status).toBe(200);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('enforces public-source allowlist and routes native requests via CapacitorHttp', async () => {
     const capHttpRequest = vi.fn(async () => ({
       status: 200,

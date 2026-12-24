@@ -40,10 +40,12 @@ apps/desktop/out/
 apps/desktop/release/
 apps/desktop/resources/
 apps/desktop/src/renderer/public/assets/
+apps/desktop/src/renderer/public/medicine-kit.svg
 
 # Capacitor mobile generated artifacts, synced web bundles and drug db copies
 apps/mobile/dist/
 apps/mobile/public/assets/
+apps/mobile/public/medicine-kit.svg
 apps/mobile/android/app/src/main/assets/public/
 apps/mobile/android/build/
 apps/mobile/android/app/build/

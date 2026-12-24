@@ -241,10 +241,11 @@ export function createWebDavSyncAdapter(
   const config = WebDavSyncConfigSchema.parse(rawConfig);
   const targetUrl = resolveWebDavTargetUrl(config.endpointUrl, config.fileName);
   const timeoutMs = config.timeoutMs ?? DEFAULT_WEBDAV_TIMEOUT_MS;
-  const fetchFn = options?.fetch ?? globalThis.fetch;
-  if (typeof fetchFn !== 'function') {
+  const rawFetch = options?.fetch ?? globalThis.fetch;
+  if (typeof rawFetch !== 'function') {
     throw new Error('当前环境缺少 fetch，无法连接 WebDAV。');
   }
+  const fetchFn: typeof globalThis.fetch = options?.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   const headers: Record<string, string> = {};
   const username = config.username ?? '';

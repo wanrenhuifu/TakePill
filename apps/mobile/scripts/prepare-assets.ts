@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_OUTPUT, LOCAL_WARNING, readBundle, ROOT, verifyWebCopy } from '../../../scripts/build-db/src/artifacts';
 
 const mobileAssetsDir = resolve(ROOT, 'apps/mobile/public/assets');
+const kitSvgSource = resolve(ROOT, 'apps/web-edge/public/medicine-kit.svg');
 const jsSource = createRequire(import.meta.url).resolve('sql.js/dist/sql-wasm.js');
 const wasmSource = resolve(dirname(jsSource), 'sql-wasm.wasm');
 
@@ -47,6 +48,7 @@ export async function prepareMobileAssets(
   await copyFile(manifestPath, resolve(targetAssetsDir, 'takepill.manifest.json'));
   await copyFile(wasmSource, resolve(targetAssetsDir, 'sql-wasm.wasm'));
   await copyFile(jsSource, resolve(targetAssetsDir, 'sql-wasm.js'));
+  await copyFile(kitSvgSource, resolve(dirname(targetAssetsDir), 'medicine-kit.svg'));
 
   console.log(`Prepared mobile assets: takepill.db.gz (${gz.length} bytes), manifest, sql-wasm`);
 }
