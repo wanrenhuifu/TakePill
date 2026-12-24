@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { EvidenceIdSchema, EvidencePackSchema } from './evidence';
 import { EntityIdSchema, FamilyProfileSchema, NonBlankTextSchema, RiskLevelSchema, TimestampSchema } from './identity';
 import { CabinetItemSchema, ConfirmedMedicationSchema, DoseSchema } from './medication';
+import { AiSupplementaryFindingSchema, computeEffectiveRiskLevel, TrustPolicySchema } from './trust';
 
 const EvidenceRefsSchema = z.array(EvidenceIdSchema);
 export const RiskAssessmentSchema = z.discriminatedUnion('level', [
@@ -66,10 +67,15 @@ export const ConflictReportSchema = z.strictObject({
 });
 export type ConflictReport = z.infer<typeof ConflictReportSchema>;
 
-const analysisFields = { report: ConflictReportSchema, evidence: EvidencePackSchema };
+const analysisFields = {
+  report: ConflictReportSchema,
+  evidence: EvidencePackSchema,
+  aiSupplementaryFindings: z.array(AiSupplementaryFindingSchema).optional(),
+  effectiveOverallRisk: RiskLevelSchema.optional(),
+};
 
 // Reused by all report envelopes, including the state passed to the explanation node.
-export const AnalysisResultSchema = z.strictObject(analysisFields).superRefine(({ report, evidence }, ctx) => {
+export const AnalysisResultSchema = z.strictObject(analysisFields).superRefine(({ report, evidence, aiSupplementaryFindings, effectiveOverallRisk }, ctx) => {
   const ids = new Set(evidence.items.map(({ id }) => id));
   for (const [field, rows] of [
     ['findings', report.findings.map(({ assessment }) => assessment.evidenceIds)],
@@ -82,6 +88,23 @@ export const AnalysisResultSchema = z.strictObject(analysisFields).superRefine((
           ctx.addIssue({ code: 'custom', path: ['report', ...path, 'evidenceIds', refIndex], message: '引用的证据编号不在证据包中' });
         }
       }
+    }
+  }
+  if (aiSupplementaryFindings !== undefined || effectiveOverallRisk !== undefined) {
+    const expected = computeEffectiveRiskLevel(report.overallRisk, aiSupplementaryFindings);
+    if (effectiveOverallRisk !== undefined && effectiveOverallRisk !== expected) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['effectiveOverallRisk'],
+        message: '合并后的有效风险等级必须等于引擎保底风险与 AI 补充风险的最高级，禁止降级',
+      });
+    }
+    if ((aiSupplementaryFindings?.length ?? 0) > 0 && effectiveOverallRisk === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['effectiveOverallRisk'],
+        message: '包含 AI 补充发现时必须提供 effectiveOverallRisk',
+      });
     }
   }
 });
@@ -126,6 +149,7 @@ export const CabinetAuditRequestSchema = z.strictObject({
   profile: FamilyProfileSchema.optional(),
   cabinet: z.array(CabinetItemSchema),
   calculatedAt: TimestampSchema.optional(),
+  trustPolicy: TrustPolicySchema.optional(),
 }).superRefine(({ profileId, profile, cabinet }, ctx) => {
   if (profile && profile.id !== profileId) {
     ctx.addIssue({ code: 'custom', path: ['profile', 'id'], message: '成员档案必须与当前成员一致' });
@@ -155,6 +179,7 @@ export const QuickCheckRequestSchema = z.strictObject({
   candidateId: EntityIdSchema.optional(),
   profile: FamilyProfileSchema.optional(),
   calculatedAt: TimestampSchema.optional(),
+  trustPolicy: TrustPolicySchema.optional(),
 }).superRefine(({ profileId, profile }, ctx) => {
   if (profile && profile.id !== profileId) {
     ctx.addIssue({ code: 'custom', path: ['profile', 'id'], message: '成员档案必须与买前检查成员一致' });

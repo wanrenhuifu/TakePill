@@ -187,40 +187,46 @@ export const LactMedEsummaryResponseSchema = z.object({
 export class PublicSourceTools {
   public constructor(private readonly client: CachedHttpJsonClient) {}
 
-  public async rxNorm(name: string): Promise<unknown> {
-    return this.client.getJson(`https://rxnav.nlm.nih.gov/REST/rxcui.json?name=${encode(name)}`, 'RxNorm');
+  public async rxNorm(name: string, signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson(`https://rxnav.nlm.nih.gov/REST/rxcui.json?name=${encode(name)}`, 'RxNorm', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async openFdaLabel(query: string): Promise<unknown> {
-    return this.client.getJson(`https://api.fda.gov/drug/label.json?search=${encode(query)}&limit=1`, 'openFDA label');
+  public async openFdaLabel(query: string, signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson(`https://api.fda.gov/drug/label.json?search=${encode(query)}&limit=1`, 'openFDA label', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async openFdaEvents(query: string): Promise<unknown> {
-    return this.client.getJson(`https://api.fda.gov/drug/event.json?search=${encode(query)}&limit=1`, 'openFDA event');
+  public async openFdaEvents(query: string, signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson(`https://api.fda.gov/drug/event.json?search=${encode(query)}&limit=1`, 'openFDA event', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async openFdaEnforcement(): Promise<unknown> {
-    return this.client.getJson('https://api.fda.gov/drug/enforcement.json?sort=report_date:desc&limit=1', 'openFDA enforcement');
+  public async openFdaEnforcement(signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson('https://api.fda.gov/drug/enforcement.json?sort=report_date:desc&limit=1', 'openFDA enforcement', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async dailyMed(query: string): Promise<unknown> {
-    return this.client.getJson(`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?drug_name=${encode(query)}&pagesize=1`, 'DailyMed');
+  public async dailyMed(query: string, signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson(`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?drug_name=${encode(query)}&pagesize=1`, 'DailyMed', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async dsld(name: string): Promise<unknown> {
-    return this.client.getJson(`https://api.ods.od.nih.gov/dsld/v9/search-filter?q=${encode(name)}&size=1`, 'NIH DSLD');
+  public async dsld(name: string, signal?: AbortSignal): Promise<unknown> {
+    return this.client.getJson(`https://api.ods.od.nih.gov/dsld/v9/search-filter?q=${encode(name)}&size=1`, 'NIH DSLD', DEFAULT_API_TIMEOUT_MS, signal);
   }
-  public async medlinePlus(rxcui: string): Promise<unknown> {
+  public async medlinePlus(rxcui: string, signal?: AbortSignal): Promise<unknown> {
     return this.client.getJson(
       `https://connect.medlineplus.gov/service?mainSearchCriteria.v.cs=2.16.840.1.113883.6.88&mainSearchCriteria.v.c=${encode(rxcui)}&knowledgeResponseType=application/json`,
       'MedlinePlus',
+      DEFAULT_API_TIMEOUT_MS,
+      signal,
     );
   }
-  public async lactMedSearch(name: string): Promise<unknown> {
+  public async lactMedSearch(name: string, signal?: AbortSignal): Promise<unknown> {
     return this.client.getJson(
       `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=books&term=${encode(`${name}[book] AND lactmed[source]`)}&retmode=json`,
       'LactMed',
+      DEFAULT_API_TIMEOUT_MS,
+      signal,
     );
   }
-  public async lactMedSummary(ids: readonly string[]): Promise<unknown> {
+  public async lactMedSummary(ids: readonly string[], signal?: AbortSignal): Promise<unknown> {
     return this.client.getJson(
       `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=books&id=${encode(ids.slice(0, 2).join(','))}&retmode=json`,
       'LactMed',
+      DEFAULT_API_TIMEOUT_MS,
+      signal,
     );
   }
 
@@ -278,254 +284,317 @@ export function createPublicSourceEvidenceAdapter(
   const now = options.now ?? (() => new Date().toISOString());
 
   return {
-    async query(rawRequest: SourceEvidenceRequest): Promise<SourceEvidenceResult> {
+    async query(rawRequest: SourceEvidenceRequest, queryOptions?: { readonly signal?: AbortSignal }): Promise<SourceEvidenceResult> {
       const request = SourceEvidenceRequestSchema.parse(rawRequest);
+      const signal = queryOptions?.signal;
       const requested = new Set<ExternalEvidenceSource>(request.sources ?? DEFAULT_PUBLIC_SOURCES);
-      const evidenceItems: EvidenceDraftItem[] = [];
-      const sourceStatuses: SourceQueryStatus[] = [];
-      const warnings: string[] = [];
       const retrievedAt = now();
-      let resolvedRxcui = request.rxcui;
       const escapedQuery = request.ingredient.replaceAll('"', '');
 
+      type SourceOutcome = {
+        readonly source: ExternalEvidenceSource;
+        readonly evidence: EvidenceDraftItem[];
+        readonly status: SourceQueryStatus;
+        readonly warnings: string[];
+        readonly rxcui?: string | undefined;
+      };
+
+      const tasks: Promise<SourceOutcome>[] = [];
+
       if (requested.has('RXNORM')) {
-        try {
-          const raw = await tools.rxNorm(request.ingredient);
-          const parsed = RxNormResponseSchema.parse(raw);
-          const rxIds = (parsed.idGroup?.rxnormId ?? []).filter((id) => /^[1-9]\d*$/.test(id));
-          if (rxIds.length > 0) {
-            resolvedRxcui = resolvedRxcui ?? rxIds[0];
-            evidenceItems.push({
-              source: 'RXNORM',
-              title: `RxNorm 成分编码：${request.ingredient}`,
-              excerpt: sanitizeUntrustedText(`RxNorm 返回标准编码 RxCUI: ${rxIds.join(', ')}`),
-              sourceReference: `rxnorm:${rxIds[0]}`,
-              url: `https://rxnav.nlm.nih.gov/REST/rxcui.json?name=${encode(request.ingredient)}`,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'RXNORM', status: 'OK', detail: `RxCUI ${rxIds[0]}` });
-          } else {
-            sourceStatuses.push({ source: 'RXNORM', status: 'NO_MATCH', detail: 'RxNorm 未返回 RxCUI' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.rxNorm(request.ingredient, signal);
+            const parsed = RxNormResponseSchema.parse(raw);
+            const rxIds = (parsed.idGroup?.rxnormId ?? []).filter((id) => /^[1-9]\d*$/.test(id));
+            if (rxIds.length > 0) {
+              return {
+                source: 'RXNORM',
+                rxcui: rxIds[0],
+                evidence: [{
+                  source: 'RXNORM',
+                  title: `RxNorm 成分编码：${request.ingredient}`,
+                  excerpt: sanitizeUntrustedText(`RxNorm 返回标准编码 RxCUI: ${rxIds.join(', ')}`),
+                  sourceReference: `rxnorm:${rxIds[0]}`,
+                  url: `https://rxnav.nlm.nih.gov/REST/rxcui.json?name=${encode(request.ingredient)}`,
+                  retrievedAt,
+                }],
+                status: { source: 'RXNORM', status: 'OK', detail: `RxCUI ${rxIds[0]}` },
+                warnings: [],
+              };
+            }
+            return { source: 'RXNORM', evidence: [], status: { source: 'RXNORM', status: 'NO_MATCH', detail: 'RxNorm 未返回 RxCUI' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('RXNORM', error);
+            return { source: 'RXNORM', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('RXNORM', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
-        }
+        })());
       }
 
       if (requested.has('OPENFDA_LABEL')) {
-        try {
-          const raw = await tools.openFdaLabel(`openfda.substance_name:"${escapedQuery}"`);
-          const parsed = OpenFdaLabelResponseSchema.parse(raw);
-          const hit = parsed.results?.[0];
-          if (hit) {
-            resolvedRxcui = resolvedRxcui ?? hit.openfda?.rxcui?.find((id) => /^[1-9]\d*$/.test(id));
-            const parts = [
-              hit.do_not_use?.[0],
-              hit.warnings?.[0],
-              hit.ask_doctor?.[0],
-              hit.pregnancy_or_breast_feeding?.[0],
-              hit.active_ingredient?.[0],
-            ].filter((part): part is string => Boolean(part));
-            const excerpt = sanitizeUntrustedText(parts.join(' · ') || '已命中 openFDA 药品说明书条目');
-            evidenceItems.push({
-              source: 'OPENFDA_LABEL',
-              title: `openFDA 说明书摘要：${sanitizeUntrustedText(hit.openfda?.brand_name?.[0] ?? hit.openfda?.generic_name?.[0] ?? request.ingredient, 80)}`,
-              excerpt,
-              sourceReference: `openfda:label:${hit.set_id ?? hit.effective_time ?? request.ingredient}`,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'OPENFDA_LABEL', status: 'OK' });
-          } else {
-            sourceStatuses.push({ source: 'OPENFDA_LABEL', status: 'NO_MATCH' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.openFdaLabel(`openfda.substance_name:"${escapedQuery}"`, signal);
+            const parsed = OpenFdaLabelResponseSchema.parse(raw);
+            const hit = parsed.results?.[0];
+            if (hit) {
+              const labelRxcui = hit.openfda?.rxcui?.find((id) => /^[1-9]\d*$/.test(id));
+              const parts = [
+                hit.do_not_use?.[0],
+                hit.warnings?.[0],
+                hit.ask_doctor?.[0],
+                hit.pregnancy_or_breast_feeding?.[0],
+                hit.active_ingredient?.[0],
+              ].filter((part): part is string => Boolean(part));
+              const excerpt = sanitizeUntrustedText(parts.join(' · ') || '已命中 openFDA 药品说明书条目');
+              return {
+                source: 'OPENFDA_LABEL',
+                rxcui: labelRxcui,
+                evidence: [{
+                  source: 'OPENFDA_LABEL',
+                  title: `openFDA 说明书摘要：${sanitizeUntrustedText(hit.openfda?.brand_name?.[0] ?? hit.openfda?.generic_name?.[0] ?? request.ingredient, 80)}`,
+                  excerpt,
+                  sourceReference: `openfda:label:${hit.set_id ?? hit.effective_time ?? request.ingredient}`,
+                  retrievedAt,
+                }],
+                status: { source: 'OPENFDA_LABEL', status: 'OK' },
+                warnings: [],
+              };
+            }
+            return { source: 'OPENFDA_LABEL', evidence: [], status: { source: 'OPENFDA_LABEL', status: 'NO_MATCH' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('OPENFDA_LABEL', error);
+            return { source: 'OPENFDA_LABEL', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('OPENFDA_LABEL', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
-        }
+        })());
       }
 
       if (requested.has('OPENFDA_ENFORCEMENT')) {
-        try {
-          const raw = await tools.openFdaEnforcement();
-          const parsed = OpenFdaEnforcementResponseSchema.parse(raw);
-          const hit = parsed.results?.[0];
-          const normalizedQuery = request.ingredient.trim().toLowerCase();
-          const matchesQuery = Boolean(hit?.product_description && hit.product_description.toLowerCase().includes(normalizedQuery));
-          if (hit && matchesQuery) {
-            const excerpt = sanitizeUntrustedText(
-              `召回编号 ${hit.recall_number ?? '未知'}（${hit.classification ?? '未分级'} · ${hit.status ?? '未知状态'}）：${hit.product_description ?? ''} · 原因：${hit.reason_for_recall ?? '未说明'}`,
-            );
-            evidenceItems.push({
-              source: 'OPENFDA_ENFORCEMENT',
-              title: `openFDA 召回通报：${hit.recall_number ?? request.ingredient}`,
-              excerpt,
-              sourceReference: `openfda:enforcement:${hit.recall_number ?? hit.report_date ?? 'latest'}`,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'OPENFDA_ENFORCEMENT', status: 'OK' });
-          } else {
-            sourceStatuses.push({ source: 'OPENFDA_ENFORCEMENT', status: 'NO_MATCH', detail: '近期召回样本未匹配该成分名称' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.openFdaEnforcement(signal);
+            const parsed = OpenFdaEnforcementResponseSchema.parse(raw);
+            const hit = parsed.results?.[0];
+            const normalizedQuery = request.ingredient.trim().toLowerCase();
+            const matchesQuery = Boolean(hit?.product_description && hit.product_description.toLowerCase().includes(normalizedQuery));
+            if (hit && matchesQuery) {
+              const excerpt = sanitizeUntrustedText(
+                `召回编号 ${hit.recall_number ?? '未知'}（${hit.classification ?? '未分级'} · ${hit.status ?? '未知状态'}）：${hit.product_description ?? ''} · 原因：${hit.reason_for_recall ?? '未说明'}`,
+              );
+              return {
+                source: 'OPENFDA_ENFORCEMENT',
+                evidence: [{
+                  source: 'OPENFDA_ENFORCEMENT',
+                  title: `openFDA 召回通报：${hit.recall_number ?? request.ingredient}`,
+                  excerpt,
+                  sourceReference: `openfda:enforcement:${hit.recall_number ?? hit.report_date ?? 'latest'}`,
+                  retrievedAt,
+                }],
+                status: { source: 'OPENFDA_ENFORCEMENT', status: 'OK' },
+                warnings: [],
+              };
+            }
+            return { source: 'OPENFDA_ENFORCEMENT', evidence: [], status: { source: 'OPENFDA_ENFORCEMENT', status: 'NO_MATCH', detail: '近期召回样本未匹配该成分名称' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('OPENFDA_ENFORCEMENT', error);
+            return { source: 'OPENFDA_ENFORCEMENT', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('OPENFDA_ENFORCEMENT', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
-        }
+        })());
       }
 
       if (requested.has('OPENFDA_FAERS')) {
-        try {
-          const raw = await tools.openFdaEvents(`patient.drug.medicinalproduct:"${escapedQuery}"`);
-          const parsed = OpenFdaFaersResponseSchema.parse(raw);
-          const total = parsed.meta?.results?.total;
-          const first = parsed.results?.[0];
-          if (first || (typeof total === 'number' && total > 0)) {
-            const reactions = (first?.patient?.reaction ?? [])
-              .map((entry) => entry.reactionmeddrapt)
-              .filter((name): name is string => Boolean(name))
-              .slice(0, 3);
-            const excerpt = sanitizeUntrustedText(
-              `openFDA FAERS 检索到 ${total ?? parsed.results?.length ?? 1} 条自愿上报记录${reactions.length ? `（样本不良事件词条：${reactions.join('、')}）` : ''}。${FAERS_LIMITATION}`,
-            );
-            evidenceItems.push({
-              source: 'OPENFDA_FAERS',
-              title: `openFDA 不良事件频次：${request.ingredient}`,
-              excerpt,
-              sourceReference: `openfda:faers:${first?.safetyreportid ?? request.ingredient}`,
-              limitation: FAERS_LIMITATION,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'OPENFDA_FAERS', status: 'OK' });
-          } else {
-            sourceStatuses.push({ source: 'OPENFDA_FAERS', status: 'NO_MATCH' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.openFdaEvents(`patient.drug.medicinalproduct:"${escapedQuery}"`, signal);
+            const parsed = OpenFdaFaersResponseSchema.parse(raw);
+            const total = parsed.meta?.results?.total;
+            const first = parsed.results?.[0];
+            if (first || (typeof total === 'number' && total > 0)) {
+              const reactions = (first?.patient?.reaction ?? [])
+                .map((entry) => entry.reactionmeddrapt)
+                .filter((name): name is string => Boolean(name))
+                .slice(0, 3);
+              const excerpt = sanitizeUntrustedText(
+                `openFDA FAERS 检索到 ${total ?? parsed.results?.length ?? 1} 条自愿上报记录${reactions.length ? `（样本不良事件词条：${reactions.join('、')}）` : ''}。${FAERS_LIMITATION}`,
+              );
+              return {
+                source: 'OPENFDA_FAERS',
+                evidence: [{
+                  source: 'OPENFDA_FAERS',
+                  title: `openFDA 不良事件频次：${request.ingredient}`,
+                  excerpt,
+                  sourceReference: `openfda:faers:${first?.safetyreportid ?? request.ingredient}`,
+                  limitation: FAERS_LIMITATION,
+                  retrievedAt,
+                }],
+                status: { source: 'OPENFDA_FAERS', status: 'OK' },
+                warnings: [],
+              };
+            }
+            return { source: 'OPENFDA_FAERS', evidence: [], status: { source: 'OPENFDA_FAERS', status: 'NO_MATCH' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('OPENFDA_FAERS', error);
+            return { source: 'OPENFDA_FAERS', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('OPENFDA_FAERS', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
-        }
+        })());
       }
 
       if (requested.has('DAILYMED')) {
-        try {
-          const raw = await tools.dailyMed(request.ingredient);
-          const parsed = DailyMedSplsResponseSchema.parse(raw);
-          const hit = parsed.data?.[0];
-          if (hit?.setid && hit.title) {
-            evidenceItems.push({
-              source: 'DAILYMED',
-              title: `DailyMed 说明书：${sanitizeUntrustedText(hit.title, 100)}`,
-              excerpt: sanitizeUntrustedText(`DailyMed SPL ${hit.setid}（发布日期：${hit.published_date ?? '未知'}，版本 ${hit.spl_version ?? '未知'}）：${hit.title}`),
-              sourceReference: `dailymed:spl:${hit.setid}`,
-              url: `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encode(hit.setid)}`,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'DAILYMED', status: 'OK' });
-          } else {
-            sourceStatuses.push({ source: 'DAILYMED', status: 'NO_MATCH' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.dailyMed(request.ingredient, signal);
+            const parsed = DailyMedSplsResponseSchema.parse(raw);
+            const hit = parsed.data?.[0];
+            if (hit?.setid && hit.title) {
+              return {
+                source: 'DAILYMED',
+                evidence: [{
+                  source: 'DAILYMED',
+                  title: `DailyMed 说明书：${sanitizeUntrustedText(hit.title, 100)}`,
+                  excerpt: sanitizeUntrustedText(`DailyMed SPL ${hit.setid}（发布日期：${hit.published_date ?? '未知'}，版本 ${hit.spl_version ?? '未知'}）：${hit.title}`),
+                  sourceReference: `dailymed:spl:${hit.setid}`,
+                  url: `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encode(hit.setid)}`,
+                  retrievedAt,
+                }],
+                status: { source: 'DAILYMED', status: 'OK' },
+                warnings: [],
+              };
+            }
+            return { source: 'DAILYMED', evidence: [], status: { source: 'DAILYMED', status: 'NO_MATCH' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('DAILYMED', error);
+            return { source: 'DAILYMED', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('DAILYMED', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
-        }
+        })());
       }
 
       if (requested.has('NIH_DSLD')) {
-        try {
-          const raw = await tools.dsld(request.ingredient);
-          const parsed = NihDsldSearchResponseSchema.parse(raw);
-          const hit = parsed.hits?.hits?.[0];
-          const src = hit?._source;
-          if (hit && src) {
-            const label = src.fullName ?? src.brandName ?? request.ingredient;
-            const excerpt = sanitizeUntrustedText(
-              `NIH DSLD 产品「${label}」（${src.productType ?? '膳食补充剂'}${src.offMarket ? '，已退市' : ''}），标示成分：${src.allIngredients ?? '未列出'}`,
-            );
-            evidenceItems.push({
-              source: 'NIH_DSLD',
-              title: `NIH DSLD 补充剂标签：${sanitizeUntrustedText(label, 90)}`,
-              excerpt,
-              sourceReference: `dsld:${hit._id ?? request.ingredient}`,
-              retrievedAt,
-            });
-            sourceStatuses.push({ source: 'NIH_DSLD', status: 'OK' });
-          } else {
-            sourceStatuses.push({ source: 'NIH_DSLD', status: 'NO_MATCH' });
+        tasks.push((async (): Promise<SourceOutcome> => {
+          try {
+            const raw = await tools.dsld(request.ingredient, signal);
+            const parsed = NihDsldSearchResponseSchema.parse(raw);
+            const hit = parsed.hits?.hits?.[0];
+            const src = hit?._source;
+            if (hit && src) {
+              const label = src.fullName ?? src.brandName ?? request.ingredient;
+              const excerpt = sanitizeUntrustedText(
+                `NIH DSLD 产品「${label}」（${src.productType ?? '膳食补充剂'}${src.offMarket ? '，已退市' : ''}），标示成分：${src.allIngredients ?? '未列出'}`,
+              );
+              return {
+                source: 'NIH_DSLD',
+                evidence: [{
+                  source: 'NIH_DSLD',
+                  title: `NIH DSLD 补充剂标签：${sanitizeUntrustedText(label, 90)}`,
+                  excerpt,
+                  sourceReference: `dsld:${hit._id ?? request.ingredient}`,
+                  retrievedAt,
+                }],
+                status: { source: 'NIH_DSLD', status: 'OK' },
+                warnings: [],
+              };
+            }
+            return { source: 'NIH_DSLD', evidence: [], status: { source: 'NIH_DSLD', status: 'NO_MATCH' }, warnings: [] };
+          } catch (error) {
+            const classified = classifySourceError('NIH_DSLD', error);
+            return { source: 'NIH_DSLD', evidence: [], status: classified.status, warnings: [classified.warning] };
           }
-        } catch (error) {
-          const classified = classifySourceError('NIH_DSLD', error);
-          sourceStatuses.push(classified.status);
-          warnings.push(classified.warning);
+        })());
+      }
+
+      if (requested.has('LACTMED')) {
+        if (!request.includeLactation) {
+          tasks.push(Promise.resolve({
+            source: 'LACTMED',
+            evidence: [],
+            status: { source: 'LACTMED', status: 'SKIPPED', detail: '当前未标记哺乳期核对需求' },
+            warnings: [],
+          }));
+        } else {
+          tasks.push((async (): Promise<SourceOutcome> => {
+            try {
+              const searchRaw = await tools.lactMedSearch(request.ingredient, signal);
+              const searchParsed = LactMedEsearchResponseSchema.parse(searchRaw);
+              const ids = (searchParsed.esearchresult?.idlist ?? []).filter((id) => /^\d+$/.test(id));
+              if (ids.length === 0) {
+                return { source: 'LACTMED', evidence: [], status: { source: 'LACTMED', status: 'NO_MATCH' }, warnings: [] };
+              }
+              const summaryRaw = await tools.lactMedSummary(ids, signal);
+              const summaryParsed = LactMedEsummaryResponseSchema.parse(summaryRaw);
+              const firstEntry = summaryParsed.result?.[ids[0]!] as { title?: unknown } | undefined;
+              const titleText = typeof firstEntry?.title === 'string' ? sanitizeUntrustedText(firstEntry.title, 120) : request.ingredient;
+              return {
+                source: 'LACTMED',
+                evidence: [{
+                  source: 'LACTMED',
+                  title: `LactMed 收录条目：${titleText}`,
+                  excerpt: sanitizeUntrustedText(`NCBI Bookshelf LactMed 检索命中记录 UID ${ids[0]}（${titleText}）；完整哺乳期临床评估请查看原文并咨询医生。`),
+                  sourceReference: `lactmed:books:${ids[0]}`,
+                  url: `https://www.ncbi.nlm.nih.gov/books/?term=${encode(`${request.ingredient} AND lactmed`)}`,
+                  retrievedAt,
+                }],
+                status: { source: 'LACTMED', status: 'OK' },
+                warnings: [],
+              };
+            } catch (error) {
+              const classified = classifySourceError('LACTMED', error);
+              return { source: 'LACTMED', evidence: [], status: classified.status, warnings: [classified.warning] };
+            }
+          })());
         }
       }
 
+      const parallelOutcomes = await Promise.all(tasks);
+      const bySource = new Map<ExternalEvidenceSource, SourceOutcome>(parallelOutcomes.map((outcome) => [outcome.source, outcome]));
+      const resolvedRxcui = request.rxcui ?? bySource.get('RXNORM')?.rxcui ?? bySource.get('OPENFDA_LABEL')?.rxcui;
+
       if (requested.has('MEDLINEPLUS')) {
         if (!resolvedRxcui) {
-          sourceStatuses.push({ source: 'MEDLINEPLUS', status: 'UNAVAILABLE', detail: '缺少可用于查询 MedlinePlus Connect 的 RxCUI' });
-          warnings.push('MEDLINEPLUS 暂不可用：未取得标准 RxCUI 编码');
+          bySource.set('MEDLINEPLUS', {
+            source: 'MEDLINEPLUS',
+            evidence: [],
+            status: { source: 'MEDLINEPLUS', status: 'UNAVAILABLE', detail: '缺少可用于查询 MedlinePlus Connect 的 RxCUI' },
+            warnings: ['MEDLINEPLUS 暂不可用：未取得标准 RxCUI 编码'],
+          });
         } else {
           try {
-            const raw = await tools.medlinePlus(resolvedRxcui);
+            const raw = await tools.medlinePlus(resolvedRxcui, signal);
             const parsed = MedlinePlusConnectResponseSchema.parse(raw);
             const entry = parsed.feed?.entry?.[0];
             const summary = sanitizeUntrustedText(entry?.summary?._value ?? entry?.title?._value ?? '');
             if (entry && summary) {
               const link = entry.link?.find((candidate) => typeof candidate.href === 'string' && /^https?:\/\//i.test(candidate.href))?.href;
-              evidenceItems.push({
+              bySource.set('MEDLINEPLUS', {
                 source: 'MEDLINEPLUS',
-                title: `MedlinePlus：${sanitizeUntrustedText(entry.title?._value ?? request.ingredient, 100)}`,
-                excerpt: summary,
-                sourceReference: `medlineplus:rxcui:${resolvedRxcui}`,
-                ...(link ? { url: link } : {}),
-                retrievedAt,
+                evidence: [{
+                  source: 'MEDLINEPLUS',
+                  title: `MedlinePlus：${sanitizeUntrustedText(entry.title?._value ?? request.ingredient, 100)}`,
+                  excerpt: summary,
+                  sourceReference: `medlineplus:rxcui:${resolvedRxcui}`,
+                  ...(link ? { url: link } : {}),
+                  retrievedAt,
+                }],
+                status: { source: 'MEDLINEPLUS', status: 'OK' },
+                warnings: [],
               });
-              sourceStatuses.push({ source: 'MEDLINEPLUS', status: 'OK' });
             } else {
-              sourceStatuses.push({ source: 'MEDLINEPLUS', status: 'NO_MATCH' });
+              bySource.set('MEDLINEPLUS', { source: 'MEDLINEPLUS', evidence: [], status: { source: 'MEDLINEPLUS', status: 'NO_MATCH' }, warnings: [] });
             }
           } catch (error) {
             const classified = classifySourceError('MEDLINEPLUS', error);
-            sourceStatuses.push(classified.status);
-            warnings.push(classified.warning);
+            bySource.set('MEDLINEPLUS', { source: 'MEDLINEPLUS', evidence: [], status: classified.status, warnings: [classified.warning] });
           }
         }
       }
 
-      if (requested.has('LACTMED')) {
-        if (!request.includeLactation) {
-          sourceStatuses.push({ source: 'LACTMED', status: 'SKIPPED', detail: '当前未标记哺乳期核对需求' });
-        } else {
-          try {
-            const searchRaw = await tools.lactMedSearch(request.ingredient);
-            const searchParsed = LactMedEsearchResponseSchema.parse(searchRaw);
-            const ids = (searchParsed.esearchresult?.idlist ?? []).filter((id) => /^\d+$/.test(id));
-            if (ids.length === 0) {
-              sourceStatuses.push({ source: 'LACTMED', status: 'NO_MATCH' });
-            } else {
-              const summaryRaw = await tools.lactMedSummary(ids);
-              const summaryParsed = LactMedEsummaryResponseSchema.parse(summaryRaw);
-              const firstEntry = summaryParsed.result?.[ids[0]!] as { title?: unknown } | undefined;
-              const titleText = typeof firstEntry?.title === 'string' ? sanitizeUntrustedText(firstEntry.title, 120) : request.ingredient;
-              evidenceItems.push({
-                source: 'LACTMED',
-                title: `LactMed 收录条目：${titleText}`,
-                excerpt: sanitizeUntrustedText(`NCBI Bookshelf LactMed 检索命中记录 UID ${ids[0]}（${titleText}）；完整哺乳期临床评估请查看原文并咨询医生。`),
-                sourceReference: `lactmed:books:${ids[0]}`,
-                url: `https://www.ncbi.nlm.nih.gov/books/?term=${encode(`${request.ingredient} AND lactmed`)}`,
-                retrievedAt,
-              });
-              sourceStatuses.push({ source: 'LACTMED', status: 'OK' });
-            }
-          } catch (error) {
-            const classified = classifySourceError('LACTMED', error);
-            sourceStatuses.push(classified.status);
-            warnings.push(classified.warning);
-          }
-        }
+      const evidenceItems: EvidenceDraftItem[] = [];
+      const sourceStatuses: SourceQueryStatus[] = [];
+      const warnings: string[] = [];
+      for (const source of DEFAULT_PUBLIC_SOURCES) {
+        const outcome = bySource.get(source);
+        if (!outcome) continue;
+        evidenceItems.push(...outcome.evidence);
+        sourceStatuses.push(outcome.status);
+        warnings.push(...outcome.warnings);
       }
 
       return SourceEvidenceResultSchema.parse({
@@ -570,21 +639,196 @@ function validateMcpEndpoint(rawUrl: string): URL {
   return url;
 }
 
-function parseJsonRpcPayload(text: string, contentType: string): unknown {
-  if (/^text\/event-stream(?:\s*;|$)/i.test(contentType)) {
-    const events = text.split(/\r?\n\r?\n/);
-    for (const event of events) {
-      const dataLines = event
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice(5).trim());
-      if (!dataLines.length) continue;
-      const joined = dataLines.join('\n');
-      if (joined && joined !== '[DONE]') return JSON.parse(joined);
+function combineAbortSignals(timeoutMs: number, externalSignal?: AbortSignal): {
+  readonly signal: AbortSignal;
+  cleanup(): void;
+} {
+  const controller = new AbortController();
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason ?? new Error('请求已取消'));
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    throw new Error('MCP SSE 流未包含有效 JSON-RPC 响应');
   }
-  return JSON.parse(text);
+  const timer = setTimeout(() => {
+    const err = new Error('请求超时');
+    err.name = 'TimeoutError';
+    controller.abort(err);
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    cleanup() {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
+function tryParseSseEvent(eventText: string, expectedId: number | string): z.infer<typeof JsonRpcResponseSchema> | null {
+  const dataLines = eventText
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trim());
+  if (!dataLines.length) return null;
+  const joined = dataLines.join('\n');
+  if (!joined || joined === '[DONE]') return null;
+  const raw = JSON.parse(joined) as unknown;
+  const parsed = JsonRpcResponseSchema.parse(raw);
+  if (parsed.id === undefined || parsed.id !== expectedId) return null;
+  return parsed;
+}
+
+export async function readBoundedJsonRpcResponse(
+  response: Response,
+  maxBytes: number,
+  expectedId: number | string,
+): Promise<z.infer<typeof JsonRpcResponseSchema>> {
+  const contentType = response.headers.get('content-type') ?? '';
+  const isSse = /^text\/event-stream(?:\s*;|$)/i.test(contentType);
+  const isJson = /^application\/json(?:\s*;|$)/i.test(contentType);
+  if (!isSse && !isJson) {
+    await response.body?.cancel();
+    throw new Error('MCP 响应类型不受支持');
+  }
+
+  if (isSse) {
+    if (!response.body) {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > maxBytes) throw new Error('MCP 响应体积超出上限');
+      const text = new TextDecoder().decode(bytes);
+      for (const event of text.split(/\r?\n\r?\n/)) {
+        const matched = tryParseSseEvent(event, expectedId);
+        if (matched) return matched;
+      }
+      throw new Error('MCP SSE 流未包含匹配的 JSON-RPC 响应');
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('MCP 响应体积超出上限');
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() ?? '';
+        for (const event of parts) {
+          const matched = tryParseSseEvent(event, expectedId);
+          if (matched) {
+            await reader.cancel().catch(() => undefined);
+            return matched;
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const matched = tryParseSseEvent(buffer, expectedId);
+        if (matched) return matched;
+      }
+      throw new Error('MCP SSE 流未包含匹配的 JSON-RPC 响应');
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  let bytes: Uint8Array;
+  if (!response.body) {
+    bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new Error('MCP 响应体积超出上限');
+  } else {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('MCP 响应体积超出上限');
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  }
+  const parsed = JsonRpcResponseSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+  if (parsed.id !== undefined && parsed.id !== expectedId) {
+    throw new Error('MCP 响应 ID 不匹配');
+  }
+  return parsed;
+}
+
+export interface ProbeMcpEndpointOptions {
+  readonly fetch?: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
+  readonly signal?: AbortSignal;
+}
+
+const MinimalInitializeResultSchema = z.object({
+  protocolVersion: z.string().min(1),
+});
+
+export async function probeMcpEndpoint(
+  endpoint: string,
+  options: ProbeMcpEndpointOptions = {},
+): Promise<{ readonly protocolVersion: string; readonly sessionId?: string }> {
+  const url = validateMcpEndpoint(endpoint);
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  const maxBytes = options.maxBytes ?? MAX_EXTERNAL_RESPONSE_BYTES;
+  const { signal, cleanup } = combineAbortSignals(timeoutMs, options.signal);
+  try {
+    const response = await fetchImpl(url.href, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'TakePill', version: '1' } },
+      }),
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`MCP 返回 HTTP ${response.status}`);
+    }
+    const sessionId = response.headers.get('mcp-session-id') ?? undefined;
+    const parsed = await readBoundedJsonRpcResponse(response, maxBytes, 1);
+    if (parsed.error) throw new Error(`MCP 错误 ${parsed.error.code}: ${parsed.error.message}`);
+    const initResult = MinimalInitializeResultSchema.safeParse(parsed.result);
+    if (!initResult.success) throw new Error('MCP 初始化响应不符合协议');
+    return { protocolVersion: initResult.data.protocolVersion, ...(sessionId ? { sessionId } : {}) };
+  } finally {
+    cleanup();
+  }
 }
 
 /**
@@ -603,6 +847,7 @@ export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): Sour
     params: unknown,
     id: number | null,
     sessionId?: string,
+    externalSignal?: AbortSignal,
   ): Promise<{ result?: unknown; sessionId?: string }> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -612,42 +857,38 @@ export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): Sour
     const body = id === null
       ? JSON.stringify({ jsonrpc: '2.0', method, ...(params !== undefined ? { params } : {}) })
       : JSON.stringify({ jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) });
-    const response = await fetchImpl(url.href, {
-      method: 'POST',
-      headers,
-      body,
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const nextSessionId = response.headers.get('mcp-session-id') ?? sessionId;
-    if (id === null) {
-      await response.body?.cancel();
-      return { sessionId: nextSessionId };
+    const { signal, cleanup } = combineAbortSignals(timeoutMs, externalSignal);
+    try {
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        headers,
+        body,
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        cache: 'no-store',
+        signal,
+      });
+      const nextSessionId = response.headers.get('mcp-session-id') ?? sessionId;
+      if (id === null) {
+        await response.body?.cancel();
+        return { sessionId: nextSessionId };
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`MCP 返回 HTTP ${response.status}`);
+      }
+      const parsed = await readBoundedJsonRpcResponse(response, MAX_EXTERNAL_RESPONSE_BYTES, id);
+      if (parsed.error) throw new Error(`MCP 错误 ${parsed.error.code}: ${parsed.error.message}`);
+      return { result: parsed.result, sessionId: nextSessionId };
+    } finally {
+      cleanup();
     }
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`MCP 返回 HTTP ${response.status}`);
-    }
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!/^application\/json(?:\s*;|$)|^text\/event-stream(?:\s*;|$)/i.test(contentType)) {
-      await response.body?.cancel();
-      throw new Error('MCP 响应类型不受支持');
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_EXTERNAL_RESPONSE_BYTES) {
-      throw new Error('MCP 响应体积超出上限');
-    }
-    const rawJson = parseJsonRpcPayload(new TextDecoder().decode(bytes), contentType);
-    const parsed = JsonRpcResponseSchema.parse(rawJson);
-    if (parsed.error) throw new Error(`MCP 错误 ${parsed.error.code}: ${parsed.error.message}`);
-    return { result: parsed.result, sessionId: nextSessionId };
   }
 
   return {
-    async query(rawRequest: SourceEvidenceRequest): Promise<SourceEvidenceResult> {
+    async query(rawRequest: SourceEvidenceRequest, queryOptions?: { readonly signal?: AbortSignal }): Promise<SourceEvidenceResult> {
+      const externalSignal = queryOptions?.signal;
       const request = SourceEvidenceRequestSchema.parse(rawRequest);
       if (request.sources && !request.sources.includes('EXTERNAL_MCP')) {
         return SourceEvidenceResultSchema.parse({
@@ -676,11 +917,11 @@ export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): Sour
           protocolVersion: LATEST_PROTOCOL_VERSION,
           capabilities: {},
           clientInfo: { name: 'TakePill', version: '1' },
-        }, 1);
+        }, 1, undefined, externalSignal);
         InitializeResultSchema.parse(init.result);
-        await rpc(url, 'notifications/initialized', undefined, null, init.sessionId);
+        await rpc(url, 'notifications/initialized', undefined, null, init.sessionId, externalSignal);
 
-        const listed = await rpc(url, 'tools/list', {}, 2, init.sessionId);
+        const listed = await rpc(url, 'tools/list', {}, 2, init.sessionId, externalSignal);
         const toolsResult = ListToolsResultSchema.parse(listed.result);
         const tool = toolsResult.tools.find((candidate) => allowedTools.has(candidate.name));
         if (!tool) {
@@ -698,7 +939,7 @@ export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): Sour
             ingredient: request.ingredient,
             ...(request.rxcui ? { rxcui: request.rxcui } : {}),
           },
-        }, 3, init.sessionId);
+        }, 3, init.sessionId, externalSignal);
         const callResult = CallToolResultSchema.parse(called.result);
         if (callResult.isError) {
           return SourceEvidenceResultSchema.parse({
@@ -752,7 +993,7 @@ export function createMcpSourceEvidenceAdapter(options: McpAdapterOptions): Sour
 
 export function createCompositeSourceEvidenceAdapter(adapters: readonly SourceEvidenceAdapter[]): SourceEvidenceAdapter {
   return {
-    async query(rawRequest: SourceEvidenceRequest): Promise<SourceEvidenceResult> {
+    async query(rawRequest: SourceEvidenceRequest, queryOptions?: { readonly signal?: AbortSignal }): Promise<SourceEvidenceResult> {
       const request = SourceEvidenceRequestSchema.parse(rawRequest);
       const evidenceItems: EvidenceDraftItem[] = [];
       const sourceStatuses: SourceQueryStatus[] = [];
@@ -760,7 +1001,7 @@ export function createCompositeSourceEvidenceAdapter(adapters: readonly SourceEv
 
       for (const adapter of adapters) {
         try {
-          const result = SourceEvidenceResultSchema.parse(await adapter.query(request));
+          const result = SourceEvidenceResultSchema.parse(await adapter.query(request, queryOptions));
           evidenceItems.push(...result.evidence);
           sourceStatuses.push(...result.sourceStatuses);
           warnings.push(...result.warnings);

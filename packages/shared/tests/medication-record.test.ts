@@ -69,4 +69,21 @@ describe('药品记录与 v1 备份兼容', () => {
     expect(ActionProposalSchema.safeParse(proposal).success).toBe(true);
     expect(ActionProposalSchema.safeParse({ ...proposal, medication: { ...draft, ...metadata } }).success).toBe(false);
   });
+
+  it('supports optional regimen metadata on CabinetItem without breaking legacy strict records', () => {
+    const withRegimen = {
+      ...legacy,
+      regimen: {
+        intakeAmountLabel: '半粒',
+        mealTiming: 'AFTER_MEAL',
+        timesOfDay: ['08:00', '20:00'],
+        startDate: '2026-12-25',
+        courseDays: 7,
+      },
+    };
+    expect(CabinetItemSchema.parse(withRegimen)).toStrictEqual(withRegimen);
+    expect(CabinetItemSchema.safeParse({ ...legacy, regimen: { timesOfDay: ['25:00'] } }).success).toBe(false);
+    expect(CabinetItemSchema.safeParse({ ...legacy, regimen: { startDate: '2026/12/25' } }).success).toBe(false);
+    expect(CabinetItemSchema.safeParse({ ...legacy, regimen: { courseDays: 0 } }).success).toBe(false);
+  });
 });

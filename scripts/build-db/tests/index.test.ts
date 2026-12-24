@@ -133,4 +133,22 @@ describe('verifyDatabaseArtifacts', () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('verifies an isolated database copy without checking the repo Web copy unless requested', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'takepill-db-isolated-verify-'));
+    try {
+      const dbCopy = join(tempDir, 'takepill.db');
+      await Promise.all([
+        cp(DEFAULT_OUTPUT, dbCopy),
+        cp(`${DEFAULT_OUTPUT}.gz`, `${dbCopy}.gz`),
+        cp(manifestPathFor(DEFAULT_OUTPUT), manifestPathFor(dbCopy)),
+      ]);
+      const summary = await verifyDatabaseArtifacts({ dbPath: dbCopy, verifyInputs: false });
+      expect(summary.webCopyVerified).toBe(false);
+      expect(summary.inputsVerified).toBe(false);
+      expect(summary.drugs).toBeGreaterThan(1000);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

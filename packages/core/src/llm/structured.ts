@@ -55,6 +55,12 @@ function extractJsonCandidate(text: string): string {
   return fenced ? fenced[1]!.trim() : trimmed;
 }
 
+function redactSecret(message: string, apiKey: string): string {
+  const key = apiKey.trim();
+  const scrubbed = key ? message.replaceAll(key, '[REDACTED]') : message;
+  return scrubbed.slice(0, 200);
+}
+
 function repairJson(schema: z.ZodType, text: string): string | null {
   try {
     return JSON.stringify(schema.parse(JSON.parse(extractJsonCandidate(text))));
@@ -166,18 +172,74 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
   }
 
   public createToolModel(): import('../orchestration/bounded').ToolModel {
-    const genericInput = zodSchema(z.record(z.string(), z.unknown()));
-    const tools = Object.fromEntries(['list_family_members', 'get_member_cabinet', 'lookup_drug_info', 'lookup_external_evidence', 'run_safety_check', 'propose_actions'].map((name) => [name, tool({
-      description: `受限的 ${name} 工具；只返回参数回执，真实读取或入队由确定性编排器执行。`,
-      inputSchema: genericInput,
-      execute: async (args: unknown) => ({ tool: name, args }),
-    })]));
+    const tools = {
+      list_family_members: tool({
+        description: '查询当前已选中的家庭成员 ID 列表（无需参数，传 {}）。',
+        inputSchema: zodSchema(z.object({})),
+        execute: async (args: unknown) => ({ tool: 'list_family_members', args }),
+      }),
+      get_member_cabinet: tool({
+        description: '读取指定成员当前在服药箱（仅在会话已授权共享药箱时可用）。',
+        inputSchema: zodSchema(z.object({
+          profileId: z.string().describe('成员 ID（由 list_family_members 返回）'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'get_member_cabinet', args }),
+      }),
+      lookup_drug_info: tool({
+        description: '按药名或标准成分名查询本地药库。',
+        inputSchema: zodSchema(z.object({
+          name: z.string().describe('药品名称或英文标准成分名 INN'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'lookup_drug_info', args }),
+      }),
+      lookup_external_evidence: tool({
+        description: '在用户授权后查询外部公开循证资料。',
+        inputSchema: zodSchema(z.object({
+          ingredient: z.string().describe('已核对的标准成分名'),
+          rxcui: z.string().optional().describe('可选 RxCUI 编号'),
+          sources: z.array(z.enum(['RXNORM', 'OPENFDA_LABEL', 'OPENFDA_FAERS', 'DAILYMED', 'NIH_DSLD', 'MEDLINEPLUS', 'LACTMED', 'EXTERNAL_MCP'])).optional().describe('可选限定数据源列表'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'lookup_external_evidence', args }),
+      }),
+      run_safety_check: tool({
+        description: '对已确认候选药品执行本地确定性冲突与日剂量检查。',
+        inputSchema: zodSchema(z.object({
+          profileId: z.string().describe('成员 ID'),
+          candidateId: z.string().describe('本轮已确认候选药品 ID（见请求中的 availableCandidateIds）'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'run_safety_check', args }),
+      }),
+      propose_actions: tool({
+        description: '生成待用户人工确认的档案/药箱修改草稿（绝不直接写数据库）。',
+        inputSchema: zodSchema(z.object({
+          batch: z.object({
+            batchId: z.string(),
+            summary: z.string(),
+            warnings: z.array(z.string()),
+            checkRisks: z.boolean(),
+            actions: z.array(z.record(z.string(), z.unknown())),
+          }).describe('待用户人工确认的操作提案批次'),
+          requiresSafetyCheck: z.boolean().optional().describe('是否必须先完成安全检查'),
+          candidateId: z.string().optional().describe('关联的候选药品 ID'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'propose_actions', args }),
+      }),
+      suggest_handoff: tool({
+        description: '只读建议工具：推荐用户在聊天中预览并导出就医一页纸。',
+        inputSchema: zodSchema(z.object({
+          reason: z.string().describe('向用户推荐生成就医一页纸的简短理由'),
+          mode: z.enum(['clinic', 'emergency']).optional().describe('门诊复诊单 clinic 或急诊速览卡 emergency，默认 clinic'),
+          suggestedQuestions: z.array(z.string()).max(3).optional().describe('建议用户带去问医生或药师的问题，最多 3 条'),
+        })),
+        execute: async (args: unknown) => ({ tool: 'suggest_handoff', args }),
+      }),
+    };
     return {
       supportsTools: true,
       step: async (request) => {
         const result = await generateText({
           model: this.reasoningModel,
-          system: '你只能调用白名单工具。先用只读工具解析成员、药品和安全检查；只有真实 run_safety_check 返回非 HIGH/UNKNOWN 且剂量无超量时，才可调用 propose_actions。工具不会直接写数据库，提议必须等待用户确认。每步最多调用工具，不能自行计算风险。',
+          system: '你只能调用白名单工具，并严格使用每个工具 Schema 中定义的准确参数名。先用只读工具解析成员、药品和安全检查；当请求包含 availableCandidateIds 时，使用其中准确的 candidateId 调用 run_safety_check。只有真实 run_safety_check 返回非 HIGH/UNKNOWN 且剂量无超量时，才可调用 propose_actions。若某个工具返回 WRITE_BLOCKED，请不要重复调用该工具，继续调用其他已授权工具或直接收口。工具不会直接写数据库，提议必须等待用户确认。不能自行计算风险。当风险排查结果需要线下看医生/药师核对、准备复诊或本轮问诊进入尾声时，请调用只读工具 suggest_handoff（附简短理由、mode 及最多 3 条建议向医生确认的问题）向用户推荐生成就医一页纸。',
           prompt: JSON.stringify(request),
           tools,
           toolChoice: 'auto',
@@ -216,7 +278,7 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
         lastError = error;
       }
     }
-    throw new Error(`VLM_INVALID_JSON: ${lastError instanceof Error ? lastError.message : '结构化输出失败'}`);
+    throw new Error(`VLM_INVALID_JSON: ${redactSecret(lastError instanceof Error ? lastError.message : '结构化输出失败', this.config.apiKey)}`);
   }
 
   public async proposeActions(text: string): Promise<ActionProposalBatch> {
@@ -257,7 +319,7 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
         lastError = error;
       }
     }
-    throw new Error(`RISK_CLASSIFICATION_INVALID: ${lastError instanceof Error ? lastError.message : '结构化输出失败'}`);
+    throw new Error(`RISK_CLASSIFICATION_INVALID: ${redactSecret(lastError instanceof Error ? lastError.message : '结构化输出失败', this.config.apiKey)}`);
   }
 
   public async explain(analysis: AnalysisResult, payload?: unknown): Promise<string> {
@@ -273,6 +335,6 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
         lastError = error;
       }
     }
-    throw new Error(`EXPLANATION_INVALID_JSON: ${lastError instanceof Error ? lastError.message : '结构化输出失败'}`);
+    throw new Error(`EXPLANATION_INVALID_JSON: ${redactSecret(lastError instanceof Error ? lastError.message : '结构化输出失败', this.config.apiKey)}`);
   }
 }

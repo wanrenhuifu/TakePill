@@ -7,3 +7,5 @@ export * from './action-proposals';
 export * from './flow';
 export * from './adapters';
 export * from './providers';
+export * from './trust';
+export * from './eval-manifest';

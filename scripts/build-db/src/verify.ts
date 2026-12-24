@@ -31,10 +31,13 @@ function normalize(value: string): string {
 
 export async function verifyDatabaseArtifacts(options: VerifyOptions = {}): Promise<VerifySummary> {
   const dbPath = resolve(options.dbPath ?? DEFAULT_OUTPUT);
+  const shouldCheckWebCopy = options.webGzPath !== undefined || options.requireWebCopy === true || dbPath === resolve(DEFAULT_OUTPUT);
   const webGzPath = resolve(options.webGzPath ?? resolve(ROOT, 'apps/web-edge/public/assets/takepill.db.gz'));
   const { manifest, gz: gzBytes, bytes: dbBytes } = await readBundle(dbPath);
   equal(sha256Hex(await readFile(dbPath)), manifest.outputs.db.sha256, 'takepill.db SHA-256 与 manifest 不一致');
-  const webCopyVerified = await verifyWebCopy(webGzPath, gzBytes, options.requireWebCopy ?? false);
+  const webCopyVerified = shouldCheckWebCopy
+    ? await verifyWebCopy(webGzPath, gzBytes, options.requireWebCopy ?? false)
+    : false;
   const warnings = [LOCAL_WARNING];
   if (manifest.manifestVersion === 1) warnings.push('旧版日期来自 mtime，两个来源发布日期/下载日期均未知；旧版行号非精确物理行号。');
   else for (const source of manifest.sources) if (!source.publishedOrDownloadedAt) warnings.push(source.id + ' 来源日期未知');

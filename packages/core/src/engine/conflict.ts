@@ -7,11 +7,13 @@ import {
   RiskLevelSchema,
   type CabinetAuditRequest,
   type CabinetAuditResult,
+  type TrustPolicy,
 } from '@takepill/shared';
 import type { CabinetItem, ConflictReport, DatabaseInteraction, DatabaseReader, EvidencePack, FamilyProfile } from '../types';
 import { calculateDailyDoses, DOSE_RULE_VERSION, type DailyDoseCalculation } from './dose';
 import { ingredientKey, normalizeName } from './normalize';
 import { evaluateProfileRules, FOOD_COVERAGE_WARNING } from './profile-rules';
+import { isIngredientProvenanceTrustedForGreen, resolveTrustPolicy } from './trust';
 
 export const RULE_VERSION = DOSE_RULE_VERSION;
 
@@ -72,12 +74,15 @@ function sharedDoseIssue(
   doseByIngredient: ReadonlyMap<string, DailyDoseCalculation>,
 ): DailyDoseCalculation | undefined {
   const bKeys = new Set(b.ingredients.map(ingredientKey));
+  let firstIssue: DailyDoseCalculation | undefined;
   for (const key of new Set(a.ingredients.map(ingredientKey))) {
     if (!bKeys.has(key)) continue;
     const summary = doseByIngredient.get(key);
-    if (summary && summary.status !== 'WITHIN_LIMIT') return summary;
+    if (!summary) continue;
+    if (summary.status === 'ABOVE_LIMIT' || summary.exceedsAdultMax === true) return summary;
+    if (summary.status !== 'WITHIN_LIMIT' && !firstIssue) firstIssue = summary;
   }
-  return undefined;
+  return firstIssue;
 }
 
 // Bound synchronous pair expansion; never return a partial matrix as a complete audit.
@@ -86,37 +91,86 @@ export function exceedsAuditBudget(items: readonly CabinetItem[]): boolean {
   return active.length > 50 || active.reduce((n, item) => n + item.ingredients.length, 0) > 100;
 }
 
-export function analyzeCabinet(profileId: string, items: readonly CabinetItem[], db: DatabaseReader, calculatedAt = new Date().toISOString(), profile?: FamilyProfile): EngineResult {
+export function analyzeCabinet(
+  profileId: string,
+  items: readonly CabinetItem[],
+  db: DatabaseReader,
+  calculatedAt = new Date().toISOString(),
+  profile?: FamilyProfile,
+  trustPolicy?: TrustPolicy,
+): EngineResult {
   if (items.some(item => item.profileId !== profileId) || (profile && profile.id !== profileId)) throw new Error('成员档案与药箱成员不一致');
   if (new Set(items.map(item => item.id)).size !== items.length) throw new Error('药箱条目编号重复');
   items = items.filter(item => item.status !== 'STOPPED');
   if (exceedsAuditBudget(items)) throw new Error('超过本地单次核对上限（50 条药品或 100 项成分），未生成完整报告，请咨询药师。');
+  const policy = resolveTrustPolicy(trustPolicy);
   const evidence = createEvidenceBuilder();
   const findings: ConflictReport['findings'] = [];
   const warnings: string[] = items.length ? [FOOD_COVERAGE_WARNING] : [];
   const mappedByIngredient = new Map<string, ReturnType<DatabaseReader['findDrugsByName']>>();
+  const unmappedGroups = new Map<string, { label: string; itemIds: string[] }>();
+  const seenProvenanceIds = new Set<string>();
 
   for (const item of items) {
     if (!item.ingredients.length) {
       const id = evidence.add('缺少成分', '药名已记录，但未确认活性成分，不能排除相互作用或重复摄入。', 'LOCAL_RULE');
       findings.push({ id: `coverage-${item.id}-no-ingredients`, kind: 'COVERAGE_GAP', itemIds: [item.id], subject: item.productName ?? item.chineseGenericName ?? '成分待核对', assessment: { level: 'UNKNOWN', basis: 'INCOMPLETE_INPUT', reason: '未确认活性成分', evidenceIds: [id] } });
     }
-    for (const ingredient of item.ingredients) {
+    for (const [index, ingredient] of item.ingredients.entries()) {
       const key = ingredientKey(ingredient);
-      if (!key || mappedByIngredient.has(key)) continue;
-      const names = key.startsWith('rxcui:') ? [] : [...new Set([key, ingredient.inn, ingredient.labelName].filter((value): value is string => Boolean(value)))];
-      const matches = [...new Map(names.flatMap(name => db.findDrugsByName(name)).map(row => [row.id, row])).values()];
-      mappedByIngredient.set(key, matches);
-      if (matches.length === 0) {
-        const evidenceId = evidence.add('成分未在本地库中映射', `未找到 ${ingredient.inn ?? ingredient.labelName ?? ingredient.rxcui ?? '未知成分'} 的结构化药库记录`, 'LOCAL_RULE');
-        findings.push({ id: `coverage-${item.id}-${key}`, kind: 'COVERAGE_GAP', itemIds: [item.id], subject: ingredient.inn ?? ingredient.labelName ?? '未知成分', assessment: RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'UNMAPPED_INGREDIENT', reason: '成分未收录，不能推断为安全', evidenceIds: [evidenceId] }) });
-        warnings.push(`成分未收录：${ingredient.inn ?? ingredient.labelName ?? ingredient.rxcui ?? '未知成分'}`);
+      const label = ingredient.inn ?? ingredient.labelName ?? ingredient.rxcui ?? '未知成分';
+      if (ingredient.provenance !== undefined && !isIngredientProvenanceTrustedForGreen(ingredient.provenance, policy)) {
+        const evidenceId = evidence.add(
+          '成分来源未核实',
+          `${label} 的成分来源为 ${ingredient.provenance}，尚未核实。已知红黄风险已照常排查；拍下药盒或说明书【成份】栏核实前不能给出绿灯结论。`,
+          'LOCAL_RULE',
+          `LOCAL_RULE:PROVENANCE_${ingredient.provenance}`,
+        );
+        const baseId = `provenance-${item.id}-${key || index}`;
+        const findingId = seenProvenanceIds.has(baseId) ? `${baseId}-${index}` : baseId;
+        seenProvenanceIds.add(findingId);
+        findings.push({
+          id: findingId,
+          kind: 'COVERAGE_GAP',
+          itemIds: [item.id],
+          subject: label,
+          assessment: RiskAssessmentSchema.parse({
+            level: 'UNKNOWN',
+            basis: 'INCOMPLETE_INPUT',
+            reason: '成分来源未核实，不能仅凭记忆或口述给出绿灯安全结论',
+            evidenceIds: [evidenceId],
+          }),
+        });
+        warnings.push(`成分来源未核实（${ingredient.provenance}）：${label}，拍下药盒【成份】栏可升级为已核实`);
+      }
+      if (!key) continue;
+      if (!mappedByIngredient.has(key)) {
+        const names = key.startsWith('rxcui:') ? [] : [...new Set([key, ingredient.inn, ingredient.labelName].filter((value): value is string => Boolean(value)))];
+        const matches = [...new Map(names.flatMap(name => db.findDrugsByName(name)).map(row => [row.id, row])).values()];
+        mappedByIngredient.set(key, matches);
+      }
+      if ((mappedByIngredient.get(key) ?? []).length === 0) {
+        const group = unmappedGroups.get(key) ?? { label, itemIds: [] };
+        if (!group.itemIds.includes(item.id)) group.itemIds.push(item.id);
+        unmappedGroups.set(key, group);
       }
     }
   }
 
+  for (const [key, group] of unmappedGroups.entries()) {
+    const evidenceId = evidence.add('成分未在本地库中映射', `未找到 ${group.label} 的结构化药库记录`, 'LOCAL_RULE');
+    findings.push({
+      id: `coverage-${group.itemIds[0]}-${key}`,
+      kind: 'COVERAGE_GAP',
+      itemIds: group.itemIds,
+      subject: group.label === '未知成分' ? '未知成分' : group.label,
+      assessment: RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'UNMAPPED_INGREDIENT', reason: '成分未收录，不能推断为安全', evidenceIds: [evidenceId] }),
+    });
+    warnings.push(`成分未收录：${group.label}`);
+  }
+
   // Pair assessment uses the cabinet-wide dose totals to flag shared ingredients.
-  const dailyDoseSummaries = calculateDailyDoses(items, profile);
+  const dailyDoseSummaries = calculateDailyDoses(items, profile, policy);
   const doseByIngredient = new Map(dailyDoseSummaries.map((summary) => [normalizeName(summary.ingredient), summary]));
 
   const pairCache = new Map<string, readonly DatabaseInteraction[]>();
@@ -140,19 +194,34 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
     const statinPair = (isMappedName(a, 'atorvastatin', 'DDInter133') && isMappedName(b, 'red yeast rice', 'DSI007133')) || (isMappedName(b, 'atorvastatin', 'DDInter133') && isMappedName(a, 'red yeast rice', 'DSI007133'));
     const classInteraction = statinPair && (!interaction || interaction.severity === 'UNKNOWN') ? db.findDrugsByName('D000070').flatMap(statin => db.findDrugsByName('red yeast rice').filter(rice => rice.sourceId === 'DSI007133').flatMap(rice => db.findInteractions(statin.id, rice.id))).find(row => row.source === 'IDISK' && row.relation === 'interacts_with') : undefined;
     const sharedIssue = sharedDoseIssue(a, b, doseByIngredient);
-    let assessment;
+    let interactionAssessment: ConflictReport['findings'][number]['assessment'] | undefined;
     if (classInteraction) {
       const classId = evidence.add('红曲米与他汀类：潜在相互作用', 'iDISK 收录红曲米与他汀类的关系（MSKCC）；原记录未分级，非阿托伐他汀单药研究。', 'IDISK', `DSI007133 → D000070 · ${classInteraction.sourceRecord}`, 'https://www.mskcc.org/cancer-care/integrative-medicine/herbs/red-yeast-rice');
       const drugId = evidence.add('阿托伐他汀的类别', 'DailyMed 的 Lipitor 说明书列明阿托伐他汀为 HMG-CoA 还原酶抑制剂（他汀类）。', 'DAILYMED', 'DailyMed Lipitor 说明书', 'https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=a60cc18b-0631-4cf0-b021-9f52224ece65');
-      assessment = RiskAssessmentSchema.parse({ level: 'MODERATE', reason: '类级证据提示潜在相互作用，原始资料未对这一具体组合分级；请向药师核对，不能据此推断错开服用即可。', evidenceIds: [classId, drugId] });
+      interactionAssessment = RiskAssessmentSchema.parse({ level: 'MODERATE', reason: '类级证据提示潜在相互作用，原始资料未对这一具体组合分级；请向药师核对，不能据此推断错开服用即可。', evidenceIds: [classId, drugId] });
     } else if (interaction) {
       const evidenceId = evidence.add(`${interaction.source} 相互作用`, interaction.evidenceText ?? `${interaction.source} ${interaction.severity} ${interaction.relation}`, interaction.source === 'DDINTER' ? 'DDINTER' : 'IDISK', interaction.sourceRecord);
-      assessment = assessmentForInteraction(interaction, evidenceId);
-    } else if (sharedIssue) {
-      const evidenceId = evidence.add('同成分重复摄入', `${sharedIssue.ingredient} 在两种药品中重复出现，日累计状态为 ${sharedIssue.status}`, 'LOCAL_RULE');
-      assessment = sharedIssue.status === 'ABOVE_LIMIT'
-        ? RiskAssessmentSchema.parse({ level: 'HIGH', reason: '双方含同一成分且日累计超过上限，不能用“无相互作用”代表安全', evidenceIds: [evidenceId] })
+      interactionAssessment = assessmentForInteraction(interaction, evidenceId);
+    }
+
+    let sharedAssessment: ConflictReport['findings'][number]['assessment'] | undefined;
+    if (sharedIssue) {
+      const isOverAdultMax = sharedIssue.status === 'ABOVE_LIMIT' || sharedIssue.exceedsAdultMax === true;
+      const evidenceId = evidence.add('同成分重复摄入', `${sharedIssue.ingredient} 在两种药品中重复出现，日累计状态为 ${sharedIssue.status}${sharedIssue.exceedsAdultMax ? '（已超成人参考上限）' : ''}`, 'LOCAL_RULE');
+      sharedAssessment = isOverAdultMax
+        ? RiskAssessmentSchema.parse({ level: 'HIGH', reason: sharedIssue.status === 'ABOVE_LIMIT' ? '双方含同一成分且日累计超过上限，不能用“无相互作用”代表安全' : '双方含同一成分且已知部分已超过一般成人参考上限，个人适用上限仍未核实', evidenceIds: [evidenceId] })
         : RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'INSUFFICIENT_EVIDENCE', reason: '双方含同一成分，但日剂量无法完成核算', evidenceIds: [evidenceId] });
+    }
+
+    let assessment: ConflictReport['findings'][number]['assessment'];
+    if (interactionAssessment && sharedAssessment) {
+      const mergedEvidenceIds = [...new Set([...sharedAssessment.evidenceIds, ...interactionAssessment.evidenceIds])];
+      const winner = riskRank(sharedAssessment.level) >= riskRank(interactionAssessment.level) ? sharedAssessment : interactionAssessment;
+      assessment = RiskAssessmentSchema.parse({ ...winner, evidenceIds: mergedEvidenceIds });
+    } else if (sharedAssessment) {
+      assessment = sharedAssessment;
+    } else if (interactionAssessment) {
+      assessment = interactionAssessment;
     } else if (!a.ingredients.length || !b.ingredients.length || [...a.ingredients, ...b.ingredients].some((ingredient) => (mappedByIngredient.get(ingredientKey(ingredient)) ?? []).length === 0)) {
       const evidenceId = evidence.add('组合存在成分覆盖缺口', '至少一项成分未被本地结构化药库映射', 'LOCAL_RULE');
       assessment = RiskAssessmentSchema.parse({ level: 'UNKNOWN', basis: 'UNMAPPED_INGREDIENT', reason: '无法对未收录成分作出安全结论', evidenceIds: [evidenceId] });
@@ -184,12 +253,15 @@ export function analyzeCabinet(profileId: string, items: readonly CabinetItem[],
       const detail = summary.populationNote ? `${summary.reason ?? '缺少该成分的剂量安全上限或可换算单位'}（${summary.populationNote}；规则 ${RULE_VERSION}）` : (summary.reason ?? '缺少该成分的剂量安全上限或可换算单位');
       const evidenceId = evidence.add('日剂量无法完成核算', detail, 'LOCAL_RULE', `LOCAL_RULE:DOSE_${RULE_VERSION}`);
       if (summary.exceedsAdultMax) {
+        const overMaxReason = summary.ingredient === 'acetaminophen' && (!summary.appliedLimit || (summary.appliedLimit.amount === 4000 && summary.appliedLimit.unit === 'mg'))
+          ? '已知部分已超过一般成人参考值 4000 mg/日，个人适用上限仍未核实，请立即向医生或药师核对'
+          : `已知部分已超过参考上限 ${summary.appliedLimit ? `${summary.appliedLimit.amount} ${summary.appliedLimit.unit}/日` : '（见说明书上限）'}，个人适用上限仍未核实，请立即向医生或药师核对`;
         findings.push({
           id: `dose-adult-max-${summary.ingredient}`,
           kind: 'DUPLICATE_INGREDIENT',
           itemIds: summary.contributions.map(({ itemId }) => itemId),
           subject: `${summary.ingredient} 超过成人日剂量上限`,
-          assessment: RiskAssessmentSchema.parse({ level: 'HIGH', reason: '已知部分已超过一般成人参考值 4000 mg/日，个人适用上限仍未核实，请立即向医生或药师核对', evidenceIds: [evidenceId] }),
+          assessment: RiskAssessmentSchema.parse({ level: 'HIGH', reason: overMaxReason, evidenceIds: [evidenceId] }),
         });
       }
       return { ingredient: summary.ingredient, contributions: summary.contributions, status: 'UNKNOWN' as const, total: null, limit: summary.limit, reason: summary.reason ?? '日剂量证据不足', evidenceIds: [evidenceId] };
@@ -234,6 +306,7 @@ export function analyzeCabinetAudit(rawRequest: CabinetAuditRequest, db: Databas
     db,
     request.calculatedAt,
     request.profile,
+    request.trustPolicy,
   );
   const pairMap = new Map<string, ConflictReport['findings'][number]['assessment']>();
   for (const finding of report.findings) {

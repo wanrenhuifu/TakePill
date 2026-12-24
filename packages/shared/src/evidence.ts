@@ -79,5 +79,5 @@ export const SourceEvidenceResultSchema = z.strictObject({
 export type SourceEvidenceResult = z.infer<typeof SourceEvidenceResultSchema>;
 
 export interface SourceEvidenceAdapter {
-  query(request: SourceEvidenceRequest): Promise<SourceEvidenceResult>;
+  query(request: SourceEvidenceRequest, options?: { readonly signal?: AbortSignal }): Promise<SourceEvidenceResult>;
 }

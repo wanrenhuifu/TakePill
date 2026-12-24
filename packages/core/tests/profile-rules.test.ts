@@ -172,4 +172,20 @@ describe('deterministic profile rules', () => {
     if (state.phase !== 'CITED_EXPLANATION') return;
     expect(state.analysis.report.findings.some(({ kind, assessment }) => kind === 'PREGNANCY' && assessment.level === 'HIGH')).toBe(true);
   });
+
+  it('matches common salt aliases and labelName entries in profile rules', () => {
+    const warfarinSalt: CabinetItem = {
+      ...item('w-salt', 'warfarin sodium'),
+      ingredients: [{ labelName: '华法林钠', inn: 'warfarin sodium', rxcui: null, dosePerIntake: { amount: 2.5, unit: 'mg' } }],
+    };
+    const metforminLabelOnly: CabinetItem = {
+      ...item('m-label', 'metformin'),
+      ingredients: [{ labelName: '二甲双胍', inn: null, rxcui: null, dosePerIntake: { amount: 500, unit: 'mg' } }],
+    };
+    const pregResult = analyzeCabinet('member-1', [warfarinSalt], db, now, profile({ pregnancy: 'YES' }));
+    expect(profileFindings(pregResult, 'PREGNANCY')[0]?.assessment.level).toBe('HIGH');
+
+    const kidneyResult = analyzeCabinet('member-1', [metforminLabelOnly], db, now, profile({ kidneyFunction: 'IMPAIRED' }));
+    expect(profileFindings(kidneyResult, 'DRUG_CONDITION')[0]?.assessment.level).toBe('MODERATE');
+  });
 });

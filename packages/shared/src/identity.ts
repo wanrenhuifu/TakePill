@@ -14,6 +14,16 @@ const HistorySchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('REPORTED'), entries: z.array(NonBlankTextSchema).min(1) }),
 ]);
 
+export const EmergencyContactSchema = z.strictObject({
+  name: NonBlankTextSchema.max(80),
+  relation: NonBlankTextSchema.max(40).optional(),
+  phone: NonBlankTextSchema.max(40).optional(),
+  wechatNote: NonBlankTextSchema.max(120).optional(),
+}).refine((contact) => Boolean(contact.phone || contact.wechatNote), {
+  message: '紧急联系人至少需提供电话或微信联系说明',
+});
+export type EmergencyContact = z.infer<typeof EmergencyContactSchema>;
+
 // An unanswered medical question is not a negative answer.
 export const FamilyProfileSchema = z.strictObject({
   id: EntityIdSchema,
@@ -26,5 +36,6 @@ export const FamilyProfileSchema = z.strictObject({
   liverFunction: OrganStatusSchema,
   kidneyFunction: OrganStatusSchema,
   chronicConditions: HistorySchema,
+  emergencyContacts: z.array(EmergencyContactSchema).max(5).optional(),
 });
 export type FamilyProfile = z.infer<typeof FamilyProfileSchema>;

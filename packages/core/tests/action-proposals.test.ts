@@ -1,6 +1,6 @@
 import { ActionProposalBatchSchema } from '@takepill/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { isManagementIntent, wantsRiskCheck } from '../src/browser';
+import { isConsultationWrapUp, isManagementIntent, wantsHandoffCard, wantsRiskCheck } from '../src/browser';
 import { createByokAdapter } from '../src/index';
 
 const current = { scope: 'current' };
@@ -34,6 +34,20 @@ describe('deterministic proposal routing', () => {
   ])('classifies %s without a model', (text, management, risk) => {
     expect(isManagementIntent(text)).toBe(management);
     expect(wantsRiskCheck(text)).toBe(risk);
+  });
+
+  it.each([
+    ['帮我整理一份就医一页纸给医生看', true, false],
+    ['明天去复诊要带什么清单', true, true],
+    ['生成用药摘要给药师看', true, false],
+    ['Please prepare a summary for my doctor', true, false],
+    ['差不多了，谢谢', false, true],
+    ['大概明白了谢谢', false, true],
+    ['明天去看病', false, true],
+    ['布洛芬和阿司匹林能一起吃吗？', false, false],
+  ])('classifies handoff/wrap-up intent for %s', (text, handoff, wrapUp) => {
+    expect(wantsHandoffCard(text)).toBe(handoff);
+    expect(isConsultationWrapUp(text)).toBe(wrapUp);
   });
 });
 

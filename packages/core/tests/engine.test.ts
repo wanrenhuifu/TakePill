@@ -210,4 +210,34 @@ describe('deterministic engine and guardrails', () => {
     expect(redacted.risks.map(r => r.level)).toEqual(full.risks.map(r => r.level));
     expect([...redacted.risks, ...redacted.unknownGaps].every(r => !r.evidenceLines.length && r.id.startsWith('redacted-'))).toBe(true);
   });
+  it('supports AS_NEEDED maxDosesPerDay, preserves small mg precision, groups unmapped ingredients across items, and prevents MODERATE interaction from masking HIGH duplicate overdose', () => {
+    const prnA: CabinetItem = {
+      ...item('prn-a', 'acetaminophen', 1000),
+      frequency: { kind: 'AS_NEEDED', maxDosesPerDay: 3 },
+    };
+    const prnB: CabinetItem = {
+      ...item('prn-b', 'acetaminophen', 1000),
+      frequency: { kind: 'AS_NEEDED', maxDosesPerDay: 2 },
+    };
+    const modSelf: DatabaseInteraction = { drugAId: 1, drugBId: 1, severity: 'MODERATE', source: 'DDINTER', relation: 'interacts_with', sourceRecord: 'self:mod', evidenceText: 'Moderate self' };
+    const overResult = analyzeCabinet('member-1', [prnA, prnB], new FakeDb([acetaminophen], [modSelf]), now, adultProfile);
+    expect(overResult.report.overallRisk).toBe('HIGH');
+    expect(overResult.report.dailyDoses[0]).toMatchObject({ status: 'ABOVE_LIMIT', total: { amount: 5000 } });
+    const pair = overResult.report.findings.find((f) => f.id === 'pair-prn-a-prn-b');
+    expect(pair?.assessment.level).toBe('HIGH');
+    expect(pair?.spacing).toBeUndefined();
+
+    const microA: CabinetItem = {
+      ...item('micro-a', 'acetaminophen', 100),
+      ingredients: [{ labelName: 'acetaminophen', inn: 'acetaminophen', rxcui: null, dosePerIntake: { amount: 100, unit: 'ng' } }],
+      frequency: { kind: 'DAILY', dosesPerDay: 1 },
+    };
+    const microResult = analyzeCabinet('member-1', [microA], new FakeDb([acetaminophen], []), now, adultProfile);
+    expect(microResult.report.dailyDoses[0]?.total?.amount).toBeGreaterThan(0);
+
+    const gapResult = analyzeCabinet('member-1', [item('g1', 'rare-herb'), item('g2', 'rare-herb')], new FakeDb([], []), now, adultProfile);
+    const gaps = gapResult.report.findings.filter((f) => f.kind === 'COVERAGE_GAP');
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]?.itemIds).toEqual(['g1', 'g2']);
+  });
 });

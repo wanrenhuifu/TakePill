@@ -3,6 +3,7 @@ import { VercelStructuredModelAdapter, type ByokModelConfig, type StructuredMode
 
 export type { ByokModelConfig, RiskClassification, StructuredModelAdapter, StructuredAdapterOptions } from './structured';
 export { VercelStructuredModelAdapter } from './structured';
+export { createSafetySupervisorAdapter, type CreateSafetySupervisorAdapterOptions } from './supervisor-adapter';
 export {
   classifyConnectionError,
   createModelClient,

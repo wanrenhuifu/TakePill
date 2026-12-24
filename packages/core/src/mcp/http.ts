@@ -51,12 +51,12 @@ export class CachedHttpJsonClient {
     private readonly maxBytes = MAX_EXTERNAL_RESPONSE_BYTES,
   ) {}
 
-  public async getJson<T>(url: string, source: string, timeoutMs = DEFAULT_API_TIMEOUT_MS): Promise<T> {
+  public async getJson<T>(url: string, source: string, timeoutMs = DEFAULT_API_TIMEOUT_MS, signal?: AbortSignal): Promise<T> {
     const cached = this.cache.get(url);
     if (cached && typeof cached === 'object' && (cached as { expiresAt?: number }).expiresAt && (cached as { expiresAt: number }).expiresAt > this.now()) return (cached as { value: T }).value;
     let response: HttpResponse;
     try {
-      response = await this.http.request({ url, method: 'GET', timeoutMs });
+      response = await this.http.request({ url, method: 'GET', timeoutMs, ...(signal ? { signal } : {}) });
     } catch (error) {
       const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
       const msg = error instanceof Error ? error.message : '未知传输错误';

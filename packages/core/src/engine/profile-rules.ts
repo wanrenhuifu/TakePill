@@ -13,11 +13,11 @@ interface DrugDefinition {
 
 const DRUGS = {
   isotretinoin: { display: '异维A酸（isotretinoin）', aliases: ['isotretinoin', '13-cis-retinoic acid', '异维a酸', '异维A酸'] },
-  warfarin: { display: '华法林（warfarin）', aliases: ['warfarin', '华法林'] },
-  methotrexate: { display: '甲氨蝶呤（methotrexate）', aliases: ['methotrexate', '甲氨蝶呤'] },
-  codeine: { display: '可待因（codeine）', aliases: ['codeine', '可待因'] },
-  valproicAcid: { display: '丙戊酸（valproic acid）', aliases: ['valproic acid', 'valproate', '丙戊酸', '丙戊酸钠'] },
-  metformin: { display: '二甲双胍（metformin）', aliases: ['metformin', '二甲双胍'] },
+  warfarin: { display: '华法林（warfarin）', aliases: ['warfarin', 'warfarin sodium', '华法林'] },
+  methotrexate: { display: '甲氨蝶呤（methotrexate）', aliases: ['methotrexate', 'methotrexate sodium', '甲氨蝶呤'] },
+  codeine: { display: '可待因（codeine）', aliases: ['codeine', 'codeine phosphate', 'codeine sulfate', '可待因'] },
+  valproicAcid: { display: '丙戊酸（valproic acid）', aliases: ['valproic acid', 'valproate', 'valproate sodium', 'sodium valproate', 'divalproex sodium', '丙戊酸', '丙戊酸钠'] },
+  metformin: { display: '二甲双胍（metformin）', aliases: ['metformin', 'metformin hydrochloride', '二甲双胍'] },
 } as const satisfies Record<string, DrugDefinition>;
 
 type DrugKey = keyof typeof DRUGS;
@@ -207,7 +207,11 @@ export function evaluateProfileRules(
   const allergens = new Set(profile.allergies.status === 'REPORTED'
     ? profile.allergies.entries.map(historyNameKey).filter(Boolean) : []);
   for (const item of items) {
-    const keys = item.ingredients.map(ingredientKey).filter((key): key is string => Boolean(key));
+    const keys = [...new Set(item.ingredients.flatMap((ingredient) => [
+      ingredientKey(ingredient),
+      ingredient.inn ? historyNameKey(ingredient.inn) : '',
+      ingredient.labelName ? historyNameKey(ingredient.labelName) : '',
+    ]).filter((key): key is string => Boolean(key)))];
     if (!keys.length) continue;
     if (allergens.size) {
       // Match whole confirmed names only, never a product, drug class, substring or bare RxCUI.

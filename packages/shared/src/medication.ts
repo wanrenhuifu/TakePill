@@ -13,11 +13,40 @@ const FrequencySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('UNKNOWN') }),
 ]);
 
+export const IngredientProvenanceSchema = z.enum([
+  'PACKAGE_INSERT_PHOTO',
+  'COMMERCIAL_DB',
+  'MODEL_MEMORY',
+  'USER_VERBAL',
+  'UNKNOWN',
+]);
+export type IngredientProvenance = z.infer<typeof IngredientProvenanceSchema>;
+
+export const LabelDosePopulationScopeSchema = z.enum([
+  'ADULT',
+  'PEDIATRIC',
+  'PREGNANT',
+  'LACTATING',
+  'GENERAL',
+  'UNKNOWN',
+]);
+export type LabelDosePopulationScope = z.infer<typeof LabelDosePopulationScopeSchema>;
+
+export const LabelMaxDailyDoseSchema = z.strictObject({
+  dose: DoseSchema,
+  provenance: IngredientProvenanceSchema,
+  populationScope: LabelDosePopulationScopeSchema.optional(),
+  excerpt: NonBlankTextSchema.max(300).optional(),
+});
+export type LabelMaxDailyDose = z.infer<typeof LabelMaxDailyDoseSchema>;
+
 const DraftIngredientSchema = z.strictObject({
   labelName: NonBlankTextSchema.nullable(),
   inn: InnSchema.nullable(),
   rxcui: RxCuiSchema.nullable(),
   dosePerIntake: DoseSchema.nullable(),
+  provenance: IngredientProvenanceSchema.optional(),
+  labelMaxDailyDose: LabelMaxDailyDoseSchema.optional(),
 });
 
 export const ActiveIngredientSchema = DraftIngredientSchema.refine(
@@ -71,6 +100,28 @@ const identityError = { message: '需要商品名、中文通用名或至少一�
 export const ConfirmedMedicationSchema = z.strictObject(confirmedFields).refine(hasMedicationIdentity, identityError);
 export type ConfirmedMedication = z.infer<typeof ConfirmedMedicationSchema>;
 
+export const MealTimingSchema = z.enum([
+  'BEFORE_MEAL',
+  'AFTER_MEAL',
+  'WITH_MEAL',
+  'EMPTY_STOMACH',
+  'BEDTIME',
+  'ANYTIME',
+]);
+export type MealTiming = z.infer<typeof MealTimingSchema>;
+
+export const DateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需为 YYYY-MM-DD');
+export const TimeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '时间格式需为 HH:MM');
+
+export const MedicationRegimenSchema = z.strictObject({
+  intakeAmountLabel: NonBlankTextSchema.max(40).optional(),
+  mealTiming: MealTimingSchema.optional(),
+  timesOfDay: z.array(TimeOfDaySchema).max(8).optional(),
+  startDate: DateOnlySchema.optional(),
+  courseDays: z.int().min(1).max(3650).optional(),
+});
+export type MedicationRegimen = z.infer<typeof MedicationRegimenSchema>;
+
 export const CabinetItemSchema = z.strictObject({
   ...confirmedFields,
   id: EntityIdSchema,
@@ -79,6 +130,7 @@ export const CabinetItemSchema = z.strictObject({
   startedAt: TimestampSchema.optional(),
   stoppedAt: TimestampSchema.optional(),
   updatedAt: TimestampSchema.optional(),
+  regimen: MedicationRegimenSchema.optional(),
 }).refine(hasMedicationIdentity, identityError).superRefine(({ status, startedAt, stoppedAt }, ctx) => {
   if (!stoppedAt) return;
   if (status !== 'STOPPED') {

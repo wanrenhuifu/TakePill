@@ -137,4 +137,41 @@ describe('C2 MedicationSafetyMachine & schema-constrained transitions', () => {
       runId: 'r3', profileId: 'member-1', phase: 'PRE_GUARDRAIL', status: 'BLOCKED', risk: 'HIGH', reason: 'ACUTE_SYMPTOMS', guidance: '立即就医', warnings: [],
     }, 'analyze')).toThrow(/不允许执行 analyze/);
   });
+
+  it('skips SLOT_FILLING in checkCommittedCabinet, validates warn(), rolls back state on error, and retains all post-validation warnings', () => {
+    const phases: string[] = [];
+    const committed = new MedicationSafetyMachine({
+      runId: 'fsm-committed',
+      profileId: 'member-1',
+      db,
+      cabinet: [cabinetItem],
+      calculatedAt: now,
+      onProgress: (state) => phases.push(state.phase),
+    });
+    committed.preGuardrail('体检药箱');
+    expect(() => committed.warn({ phase: 'PRE_GUARDRAIL', code: 'INVALID_CODE' as never, message: 'bad' })).toThrow();
+    const state = committed.checkCommittedCabinet();
+    expect(state.phase).toBe('CITED_EXPLANATION');
+    expect(phases).not.toContain('SLOT_FILLING');
+
+    const broken = new MedicationSafetyMachine({
+      runId: 'fsm-rollback',
+      profileId: 'member-1',
+      db: null,
+      cabinet: [cabinetItem],
+      calculatedAt: now,
+    });
+    broken.preGuardrail('体检');
+    expect(() => broken.checkCommittedCabinet()).toThrow('本地药库未就绪');
+    expect(broken.current.phase).toBe('PRE_GUARDRAIL');
+
+    const done = committed.complete({
+      claims: [{ text: '可以放心服用，安全无虞', evidenceIds: ['E99'] }],
+      disclaimers: [],
+    });
+    if (done.status === 'COMPLETE') {
+      const invalidWarnings = done.warnings.filter((w) => w.code === 'EXPLANATION_INVALID');
+      expect(invalidWarnings.length).toBeGreaterThanOrEqual(2);
+    }
+  });
 });

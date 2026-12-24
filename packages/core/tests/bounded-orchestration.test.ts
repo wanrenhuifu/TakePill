@@ -144,4 +144,153 @@ describe('bounded core orchestration', () => {
     expect(authorized.warnings).toContain('EXTERNAL_MCP 暂不可用');
     expect(queries[0]).not.toHaveProperty('profileId');
   });
+  it('enforces conditional safety gate from user input, rejects AS_NEEDED without maxDosesPerDay, blocks model-supplied itemId and dangling created member refs, and warns on factual recording', async () => {
+    const conditionalNoCheck = await runBoundedOrchestration({
+      runId: 'run-cond-gate',
+      profileId: 'member-1',
+      input: '无冲突才加入',
+      context,
+      model: model({ toolCalls: [{ id: 'w1', name: 'propose_actions', args: { batch: addBatch, requiresSafetyCheck: false } }] }),
+    });
+    expect(conditionalNoCheck.proposedActions).toHaveLength(0);
+    expect(conditionalNoCheck.toolTrace[0]).toMatchObject({ name: 'propose_actions', status: 'FAILED', errorCode: 'WRITE_BLOCKED' });
+
+    const withItemIdBatch = {
+      ...addBatch,
+      actions: [{
+        type: 'update_cabinet_item',
+        actionId: 'upd-1',
+        selected: true,
+        member: { scope: 'current' },
+        target: { name: 'ibuprofen', itemId: 'forged-id' },
+        dosesPerDay: 2,
+      }],
+    };
+    const rejectedItemId = await runBoundedOrchestration({
+      runId: 'run-itemid',
+      profileId: 'member-1',
+      input: '修改',
+      context,
+      model: model({ toolCalls: [{ id: 'w2', name: 'propose_actions', args: { batch: withItemIdBatch } }] }),
+    });
+    expect(rejectedItemId.proposedActions).toHaveLength(0);
+    expect(rejectedItemId.toolTrace[0]).toMatchObject({ status: 'FAILED', errorCode: 'INVALID_ARGUMENTS' });
+
+    const danglingMemberBatch = {
+      ...addBatch,
+      actions: [
+        { type: 'upsert_profile', actionId: 'new-member-1', selected: false, mode: 'create', profile: { displayName: '新成员' } },
+        { ...addBatch.actions[0]!, member: { scope: 'created', actionId: 'new-member-1' } },
+      ],
+    };
+    const rejectedMember = await runBoundedOrchestration({
+      runId: 'run-dangling',
+      profileId: 'member-1',
+      input: '加入',
+      context,
+      model: model({ toolCalls: [{ id: 'w3', name: 'propose_actions', args: { batch: danglingMemberBatch } }] }),
+    });
+    expect(rejectedMember.proposedActions).toHaveLength(0);
+    expect(rejectedMember.toolTrace[0]).toMatchObject({ status: 'FAILED', errorCode: 'INVALID_ARGUMENTS' });
+
+    const prnUnknown = { ...candidate, frequency: { kind: 'AS_NEEDED' as const, maxDosesPerDay: null } };
+    const rejectedPrn = await runBoundedOrchestration({
+      runId: 'run-prn',
+      profileId: 'member-1',
+      input: '查一下',
+      context: { ...context, confirmedCandidates: new Map([['candidate', prnUnknown]]) },
+      model: model({ toolCalls: [{ id: 'c1', name: 'run_safety_check', args: { profileId: 'member-1', candidateId: 'candidate' } }] }),
+    });
+    expect(rejectedPrn.deterministicCheckResults).toHaveLength(0);
+    expect(rejectedPrn.toolTrace[0]).toMatchObject({ status: 'FAILED' });
+
+    const factual = await runBoundedOrchestration({
+      runId: 'run-factual',
+      profileId: 'member-1',
+      input: '加入',
+      context,
+      model: model({ toolCalls: [{ id: 'w4', name: 'propose_actions', args: { batch: addBatch } }] }, { assistantText: '已入队', toolCalls: [] }),
+    });
+    expect(factual.proposedActions).toHaveLength(1);
+    expect(factual.warnings.some((w) => w.includes('如实记录'))).toBe(true);
+  });
+
+  it('supports read-only suggest_handoff without mutating cabinet or bypassing safety gates', async () => {
+    const scripted = model(
+      { toolCalls: [{
+        id: 'handoff-1',
+        name: 'suggest_handoff',
+        args: {
+          reason: '建议复诊时与医生核对长期用药。',
+          suggestedQuestions: ['这两个药是否需要错开？', '这两个药是否需要错开？', '是否需要复查肝肾功能？', '出现不适怎么处理？', '多余问题应被截断'],
+          mode: 'clinic',
+        },
+      }] },
+    );
+    const result = await runBoundedOrchestration({
+      runId: 'run-handoff-invalid-len',
+      profileId: 'member-1',
+      input: '聊完了',
+      context,
+      model: scripted,
+    });
+    expect(result.handoffSuggestion).toBeUndefined();
+    expect(result.toolTrace[0]).toMatchObject({ name: 'suggest_handoff', status: 'FAILED' });
+
+    const validScripted = model(
+      { toolCalls: [{
+        id: 'handoff-2',
+        name: 'suggest_handoff',
+        args: {
+          reason: '建议复诊时与医生核对长期用药。',
+          suggestedQuestions: ['这两个药是否需要错开？', '这两个药是否需要错开？', '是否需要复查肝肾功能？'],
+          mode: 'clinic',
+        },
+      }] },
+      { assistantText: '已帮你准备好就医一页纸建议。', toolCalls: [] },
+    );
+    const validResult = await runBoundedOrchestration({
+      runId: 'run-handoff-ok',
+      profileId: 'member-1',
+      input: '聊完了',
+      context,
+      model: validScripted,
+    });
+    expect(validResult.status).toBe('COMPLETE');
+    expect(validResult.handoffSuggestion).toEqual({
+      mode: 'clinic',
+      reason: '建议复诊时与医生核对长期用药。',
+      suggestedQuestions: ['这两个药是否需要错开？', '是否需要复查肝肾功能？'],
+    });
+    expect(validResult.proposedActions).toHaveLength(0);
+    expect(context.cabinets['member-1']).toHaveLength(1);
+  });
+
+  it('returns actionable INVALID_ARGUMENTS hints, WRITE_BLOCKED when shareCabinet is false, and passes availableCandidateIds', async () => {
+    const seenCandidateIds: Array<readonly string[] | undefined> = [];
+    const scripted: ToolModel = {
+      async step(req) {
+        seenCandidateIds.push(req.availableCandidateIds);
+        if (req.step === 1) {
+          return { toolCalls: [{ id: 'bad-cab', name: 'get_member_cabinet', args: { memberId: 'member-1' } }] };
+        }
+        if (req.step === 2) {
+          return { toolCalls: [{ id: 'blocked-cab', name: 'get_member_cabinet', args: { profileId: 'member-1' } }] };
+        }
+        return { assistantText: '已收到错误提示并收口。', toolCalls: [] };
+      },
+    };
+    const result = await runBoundedOrchestration({
+      runId: 'run-hints',
+      profileId: 'member-1',
+      input: '读取药箱',
+      context: { ...context, shareCabinet: false },
+      model: scripted,
+    });
+    expect(seenCandidateIds[0]).toEqual(['candidate']);
+    expect(result.toolTrace[0]).toMatchObject({ name: 'get_member_cabinet', status: 'FAILED', errorCode: 'INVALID_ARGUMENTS' });
+    expect(result.warnings[0]).toContain('profileId');
+    expect(result.toolTrace[1]).toMatchObject({ name: 'get_member_cabinet', status: 'FAILED', errorCode: 'WRITE_BLOCKED' });
+    expect(result.warnings[1]).toContain('未授权向模型共享成员药箱');
+  });
 });

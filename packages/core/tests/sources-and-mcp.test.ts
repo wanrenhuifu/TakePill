@@ -7,6 +7,8 @@ import {
   createEvidenceAssembler,
   createMcpSourceEvidenceAdapter,
   createPublicSourceEvidenceAdapter,
+  probeMcpEndpoint,
+  readBoundedJsonRpcResponse,
   sanitizeUntrustedText,
 } from '../src/index';
 
@@ -154,5 +156,65 @@ describe('C1 public source evidence & MCP adapter', () => {
 
   it('sanitizes untrusted HTML and control bytes cleanly', () => {
     expect(sanitizeUntrustedText('  <b>hello</b>\u0007\nworld  ')).toBe('hello world');
+  });
+
+  it('streams bounded SSE JSON-RPC responses, skips notifications/unmatched IDs, cancels on match or overflow, and probes SSE MCP endpoints', async () => {
+    let cancelledOnMatch = false;
+    const sseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: notification\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress' })}\n\n`));
+        controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 99, result: { wrong: true } })}\n\n`));
+        controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-11-25' } })}\n\n`));
+      },
+      cancel() {
+        cancelledOnMatch = true;
+      },
+    });
+    const probeFetch = vi.fn<typeof globalThis.fetch>(async () => new Response(sseStream, {
+      headers: { 'Content-Type': 'text/event-stream', 'mcp-session-id': 's-1' },
+    }));
+    const probed = await probeMcpEndpoint('https://mcp.example/mcp', { fetch: probeFetch, timeoutMs: 2000 });
+    expect(probed).toEqual({ protocolVersion: '2025-11-25', sessionId: 's-1' });
+    expect(cancelledOnMatch).toBe(true);
+
+    let cancelledOnOverflow = false;
+    const bigStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64));
+      },
+      cancel() {
+        cancelledOnOverflow = true;
+      },
+    });
+    const bigResponse = new Response(bigStream, { headers: { 'Content-Type': 'application/json' } });
+    await expect(readBoundedJsonRpcResponse(bigResponse, 100, 1)).rejects.toThrow('超出上限');
+    expect(cancelledOnOverflow).toBe(true);
+  });
+
+  it('queries independent public sources in parallel while forwarding AbortSignal', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    let active = 0;
+    let peakActive = 0;
+    const http: HttpAdapter = {
+      async request(req) {
+        signals.push(req.signal);
+        active += 1;
+        peakActive = Math.max(peakActive, active);
+        await new Promise((r) => setTimeout(r, 15));
+        active -= 1;
+        if (req.url.includes('rxnav.nlm.nih.gov')) return jsonResponse({ idGroup: { rxnormId: ['161'] } });
+        if (req.url.includes('dailymed.nlm.nih.gov')) return jsonResponse({ data: [] });
+        if (req.url.includes('connect.medlineplus.gov')) return jsonResponse({ feed: { entry: [] } });
+        return jsonResponse({});
+      },
+    };
+    const controller = new AbortController();
+    const adapter = createPublicSourceEvidenceAdapter(new CachedHttpJsonClient(http));
+    await adapter.query(
+      { ingredient: 'acetaminophen', sources: ['RXNORM', 'DAILYMED', 'MEDLINEPLUS'], includeLactation: false, authorized: true },
+      { signal: controller.signal },
+    );
+    expect(peakActive).toBeGreaterThanOrEqual(2);
+    expect(signals.every((s) => s === controller.signal)).toBe(true);
   });
 });

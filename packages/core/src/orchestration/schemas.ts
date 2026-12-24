@@ -20,6 +20,7 @@ export const OrchestrationToolNameSchema = z.enum([
   'lookup_external_evidence',
   'run_safety_check',
   'propose_actions',
+  'suggest_handoff',
 ]);
 export type OrchestrationToolName = z.infer<typeof OrchestrationToolNameSchema>;
 
@@ -40,6 +41,17 @@ export const ProposeActionsInputSchema = z.strictObject({
   requiresSafetyCheck: z.boolean().default(false),
   candidateId: EntityIdSchema.optional(),
 });
+export const SuggestHandoffInputSchema = z.strictObject({
+  reason: NonBlankTextSchema.max(200),
+  suggestedQuestions: z.array(NonBlankTextSchema.max(160)).max(3).default([]),
+  mode: z.enum(['clinic', 'emergency']).default('clinic'),
+});
+export const HandoffSuggestionSchema = z.strictObject({
+  reason: NonBlankTextSchema.max(200),
+  suggestedQuestions: z.array(NonBlankTextSchema.max(160)).max(3),
+  mode: z.enum(['clinic', 'emergency']),
+});
+export type HandoffSuggestion = z.infer<typeof HandoffSuggestionSchema>;
 
 export const ToolCallSchema = z.strictObject({
   id: EntityIdSchema,
@@ -60,6 +72,7 @@ export const ToolModelRequestSchema = z.strictObject({
   input: NonBlankTextSchema,
   step: z.int().min(1).max(4),
   toolResults: z.array(z.unknown()),
+  availableCandidateIds: z.array(EntityIdSchema).optional(),
   repair: NonBlankTextSchema.optional(),
 });
 export type ToolModelRequest = z.infer<typeof ToolModelRequestSchema>;
@@ -142,6 +155,7 @@ export const BoundedOrchestrationResultSchema = z.strictObject({
   deterministicCheckResults: z.array(DeterministicCheckResultSchema),
   evidencePack: EvidencePackSchema.optional(),
   proposedActions: z.array(QueuedActionSchema),
+  handoffSuggestion: HandoffSuggestionSchema.optional(),
   toolTrace: z.array(ToolTraceEntrySchema),
   warnings: z.array(NonBlankTextSchema),
   degraded: z.boolean(),

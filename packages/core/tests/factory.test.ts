@@ -317,4 +317,19 @@ describe('testProviderConnection error classification', () => {
     expect(proxyRes.ok).toBe(false);
     expect(proxyRes.errorCode).toBe('PROXY_BLOCKED');
   });
+
+  it('redacts API keys from structured adapter errors', async () => {
+    const secret = 'sk-super-secret-leak-check';
+    const leakingFetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error(`upstream rejected ${secret}`));
+    const settings = migrateModelSettings({
+      providerId: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: secret,
+      model: 'gpt-4.1-mini',
+      proxyEnabled: false,
+    });
+    const client = await createModelClient(settings, 'text', { fetch: leakingFetch, mode: 'browser' });
+    await expect(client.classifyRisk('测试密钥脱敏')).rejects.not.toThrow(secret);
+    await expect(client.classifyRisk('测试密钥脱敏')).rejects.toThrow('[REDACTED]');
+  });
 });

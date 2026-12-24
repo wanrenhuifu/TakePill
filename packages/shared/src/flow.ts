@@ -4,6 +4,7 @@ import { EvidenceIdSchema } from './evidence';
 import { EntityIdSchema, FamilyProfileSchema, NonBlankTextSchema } from './identity';
 import { CabinetItemSchema, ConfirmedMedicationSchema, HumanConfirmationCardSchema } from './medication';
 import { AnalysisResultSchema } from './reports';
+import { SupervisorReviewResultSchema } from './trust';
 
 const inputFields = { profileId: EntityIdSchema };
 export const QuickCheckInputSchema = z.discriminatedUnion('source', [
@@ -19,7 +20,21 @@ export type FsmPhase = z.infer<typeof FsmPhaseSchema>;
 
 export const FsmWarningSchema = z.strictObject({
   phase: FsmPhaseSchema,
-  code: z.enum(['EXTERNAL_API_TIMEOUT', 'EXTERNAL_API_FAILED', 'VLM_INVALID_JSON', 'VISION_UNAVAILABLE', 'MCP_DISCONNECTED', 'INGREDIENT_UNMAPPED', 'DATA_COVERAGE_GAP', 'EXPLANATION_INVALID']),
+  code: z.enum([
+    'EXTERNAL_API_TIMEOUT',
+    'EXTERNAL_API_FAILED',
+    'VLM_INVALID_JSON',
+    'VISION_UNAVAILABLE',
+    'MCP_DISCONNECTED',
+    'INGREDIENT_UNMAPPED',
+    'DATA_COVERAGE_GAP',
+    'EXPLANATION_INVALID',
+    'UNVERIFIED_INGREDIENT_PROVENANCE',
+    'SUPERVISOR_UNAVAILABLE',
+    'SUPERVISOR_FAILED',
+    'SUPERVISOR_WARNING',
+    'SUPERVISOR_REWRITE_REQUIRED',
+  ]),
   message: NonBlankTextSchema,
   source: NonBlankTextSchema.optional(),
 });
@@ -55,7 +70,15 @@ export const FsmStateSchema = z.discriminatedUnion('phase', [
   z.strictObject({ ...progress, phase: z.literal('CITED_EXPLANATION'), analysis: AnalysisResultSchema }),
   z.discriminatedUnion('status', [
     z.strictObject({ ...progress, phase: z.literal('POST_VALIDATION'), analysis: AnalysisResultSchema }),
-    z.strictObject({ ...stateFields, phase: z.literal('POST_VALIDATION'), status: z.literal('COMPLETE'), analysis: AnalysisResultSchema, claims: z.array(ExplanationClaimSchema), disclaimers: z.array(NonBlankTextSchema).min(1) }),
+    z.strictObject({
+      ...stateFields,
+      phase: z.literal('POST_VALIDATION'),
+      status: z.literal('COMPLETE'),
+      analysis: AnalysisResultSchema,
+      claims: z.array(ExplanationClaimSchema),
+      disclaimers: z.array(NonBlankTextSchema).min(1),
+      supervisorReview: SupervisorReviewResultSchema.optional(),
+    }),
   ]),
 ]).superRefine((state, ctx) => {
   if ('analysis' in state && state.analysis.report.profileId !== state.profileId) {
@@ -82,6 +105,7 @@ export const FsmTransitionActionSchema = z.enum([
   'checkCommittedCabinet',
   'analyze',
   'enrichEvidence',
+  'attachAiFindings',
   'complete',
 ]);
 export type FsmTransitionAction = z.infer<typeof FsmTransitionActionSchema>;
@@ -105,6 +129,7 @@ export const FSM_TRANSITION_RULES = [
   { action: 'checkCommittedCabinet', fromPhase: 'PRE_GUARDRAIL', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
   { action: 'analyze', fromPhase: 'SLOT_FILLING', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
   { action: 'enrichEvidence', fromPhase: 'CITED_EXPLANATION', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
+  { action: 'attachAiFindings', fromPhase: 'CITED_EXPLANATION', fromStatus: 'RUNNING', toPhase: 'CITED_EXPLANATION', toStatus: 'RUNNING' },
   { action: 'complete', fromPhase: 'CITED_EXPLANATION', fromStatus: 'RUNNING', toPhase: 'POST_VALIDATION', toStatus: 'COMPLETE' },
 ] as const satisfies readonly z.infer<typeof FsmTransitionRuleSchema>[];
 

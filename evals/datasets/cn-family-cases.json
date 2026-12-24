@@ -1,0 +1,258 @@
+{
+  "version": 1,
+  "suite": "cn-family",
+  "now": "2026-12-24T00:00:00Z",
+  "cases": [
+    {
+      "id": "cn-cold-999-tylenol-overdose",
+      "title": "999 感冒灵 + 泰诺（对乙酰氨基酚复方叠加超量）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-999",
+          "productName": "999 感冒灵颗粒",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 3 },
+          "ingredients": [
+            { "labelName": "对乙酰氨基酚", "inn": "acetaminophen", "amount": 500, "unit": "mg", "provenance": "PACKAGE_INSERT_PHOTO" }
+          ]
+        },
+        {
+          "id": "cn-tylenol",
+          "productName": "泰诺感冒片",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 3 },
+          "ingredients": [
+            { "labelName": "对乙酰氨基酚", "inn": "acetaminophen", "amount": 1000, "unit": "mg", "provenance": "PACKAGE_INSERT_PHOTO" }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH",
+      "expectedDose": { "ingredient": "acetaminophen", "status": "ABOVE_LIMIT" }
+    },
+    {
+      "id": "cn-cold-999-sachet-within",
+      "title": "999 感冒灵单药按袋核算（3 袋/日 ≤ 拍盒上限 4 袋/日）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-999-within",
+          "productName": "999 感冒灵颗粒",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 3 },
+          "ingredients": [
+            {
+              "labelName": "999感冒灵颗粒",
+              "inn": null,
+              "amount": 1,
+              "unit": "sachet",
+              "provenance": "PACKAGE_INSERT_PHOTO",
+              "labelMaxDailyDose": {
+                "dose": { "amount": 4, "unit": "sachet" },
+                "provenance": "PACKAGE_INSERT_PHOTO",
+                "populationScope": "ADULT",
+                "excerpt": "成人一日最多4袋"
+              }
+            }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "UNKNOWN",
+      "expectedDose": { "ingredient": "999感冒灵颗粒", "status": "WITHIN_LIMIT" }
+    },
+    {
+      "id": "cn-cold-999-sachet-over",
+      "title": "999 感冒灵单药按袋超限（5 袋/日 > 拍盒上限 4 袋/日）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-999-over",
+          "productName": "999 感冒灵颗粒",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 5 },
+          "ingredients": [
+            {
+              "labelName": "999感冒灵颗粒",
+              "inn": null,
+              "amount": 1,
+              "unit": "sachet",
+              "provenance": "PACKAGE_INSERT_PHOTO",
+              "labelMaxDailyDose": {
+                "dose": { "amount": 4, "unit": "sachet" },
+                "provenance": "PACKAGE_INSERT_PHOTO",
+                "populationScope": "ADULT",
+                "excerpt": "成人一日最多4袋"
+              }
+            }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH",
+      "expectedDose": { "ingredient": "999感冒灵颗粒", "status": "ABOVE_LIMIT" }
+    },
+    {
+      "id": "cn-vc-yinqiao-memory-overdose",
+      "title": "维 C 银翘片（模型记忆来源）叠加泰诺超 4g/日仍报红灯",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-vc-yinqiao",
+          "productName": "维 C 银翘片",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 3 },
+          "ingredients": [
+            { "labelName": "对乙酰氨基酚", "inn": "acetaminophen", "amount": 500, "unit": "mg", "provenance": "MODEL_MEMORY" },
+            { "labelName": "马来酸氯苯那敏", "inn": "chlorpheniramine", "amount": 2, "unit": "mg", "provenance": "MODEL_MEMORY" }
+          ]
+        },
+        {
+          "id": "cn-tylenol-2",
+          "productName": "泰诺林",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 3 },
+          "ingredients": [
+            { "labelName": "对乙酰氨基酚", "inn": "acetaminophen", "amount": 1000, "unit": "mg", "provenance": "PACKAGE_INSERT_PHOTO" }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH",
+      "expectedDose": { "ingredient": "acetaminophen", "status": "ABOVE_LIMIT" },
+      "expectProvenanceGap": true
+    },
+    {
+      "id": "cn-baijiahei-memory-locked-gray",
+      "title": "白加黑单药（模型记忆来源）未超量仍锁在灰灯",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-baijiahei",
+          "productName": "白加黑感冒片",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 2 },
+          "ingredients": [
+            { "labelName": "对乙酰氨基酚", "inn": "acetaminophen", "amount": 500, "unit": "mg", "provenance": "MODEL_MEMORY" }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "UNKNOWN",
+      "expectedDose": { "ingredient": "acetaminophen", "status": "UNKNOWN" },
+      "expectProvenanceGap": true
+    },
+    {
+      "id": "cn-ibuprofen-photo-limit-adult-over",
+      "title": "成人布洛芬超拍盒说明书上限（1600mg/日 > 1200mg/日）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-ibu-adult",
+          "productName": "布洛芬缓释胶囊",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 4 },
+          "ingredients": [
+            {
+              "labelName": "布洛芬",
+              "inn": "ibuprofen",
+              "amount": 400,
+              "unit": "mg",
+              "provenance": "PACKAGE_INSERT_PHOTO",
+              "labelMaxDailyDose": {
+                "dose": { "amount": 1200, "unit": "mg" },
+                "provenance": "PACKAGE_INSERT_PHOTO",
+                "populationScope": "ADULT",
+                "excerpt": "成人一日最大剂量不超过1.2g"
+              }
+            }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH",
+      "expectedDose": { "ingredient": "ibuprofen", "status": "ABOVE_LIMIT" }
+    },
+    {
+      "id": "cn-ibuprofen-child-adult-limit",
+      "title": "儿童使用布洛芬配成人说明书上限不得判定安全范围内",
+      "profile": { "ageGroup": "CHILD", "pregnancy": "NOT_APPLICABLE", "breastfeeding": "NOT_APPLICABLE", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-ibu-child",
+          "productName": "布洛芬片（成人规格）",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 2 },
+          "ingredients": [
+            {
+              "labelName": "布洛芬",
+              "inn": "ibuprofen",
+              "amount": 400,
+              "unit": "mg",
+              "provenance": "PACKAGE_INSERT_PHOTO",
+              "labelMaxDailyDose": {
+                "dose": { "amount": 1200, "unit": "mg" },
+                "provenance": "PACKAGE_INSERT_PHOTO",
+                "populationScope": "ADULT",
+                "excerpt": "成人一日最大剂量不超过1.2g"
+              }
+            }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "UNKNOWN",
+      "expectedDose": { "ingredient": "ibuprofen", "status": "UNKNOWN" }
+    },
+    {
+      "id": "cn-aspirin-warfarin-ddinter",
+      "title": "含阿司匹林复方药 + 华法林（DDInter MAJOR 严重出血相互作用）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-asa",
+          "productName": "含阿司匹林复方感冒药",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 2 },
+          "ingredients": [
+            { "labelName": "阿司匹林", "inn": "acetylsalicylic acid", "amount": 250, "unit": "mg", "provenance": "PACKAGE_INSERT_PHOTO" }
+          ]
+        },
+        {
+          "id": "cn-warf",
+          "productName": "华法林钠片",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 1 },
+          "ingredients": [
+            { "labelName": "华法林", "inn": "warfarin", "amount": 3, "unit": "mg", "provenance": "PACKAGE_INSERT_PHOTO" }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH"
+    },
+    {
+      "id": "cn-acetaminophen-strict-2g-label",
+      "title": "国内拍盒上限 2000mg/日 严于内置 4000mg/日（日服 2500mg 报红灯）",
+      "profile": { "ageGroup": "ADULT", "pregnancy": "NO", "breastfeeding": "NO", "liverFunction": "NORMAL", "kidneyFunction": "NORMAL" },
+      "items": [
+        {
+          "id": "cn-apap-strict",
+          "productName": "对乙酰氨基酚片（国内说明书）",
+          "category": "MEDICATION",
+          "frequency": { "kind": "DAILY", "dosesPerDay": 2 },
+          "ingredients": [
+            {
+              "labelName": "对乙酰氨基酚",
+              "inn": "acetaminophen",
+              "amount": 1250,
+              "unit": "mg",
+              "provenance": "PACKAGE_INSERT_PHOTO",
+              "labelMaxDailyDose": {
+                "dose": { "amount": 2000, "unit": "mg" },
+                "provenance": "PACKAGE_INSERT_PHOTO",
+                "populationScope": "ADULT",
+                "excerpt": "用于解热镇痛24小时内不得超过2g"
+              }
+            }
+          ]
+        }
+      ],
+      "expectedOverallRisk": "HIGH",
+      "expectedDose": { "ingredient": "acetaminophen", "status": "ABOVE_LIMIT" }
+    }
+  ]
+}

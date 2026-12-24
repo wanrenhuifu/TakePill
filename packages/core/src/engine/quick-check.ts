@@ -55,6 +55,7 @@ export function analyzeQuickCheck(
     db,
     request.calculatedAt,
     request.profile,
+    request.trustPolicy,
   );
   return QuickCheckResultSchema.parse({
     report,

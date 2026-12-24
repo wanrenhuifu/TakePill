@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "eval:deterministic": "tsx runner.ts",
+    "eval:extended": "tsx runner-extended.ts",
     "eval:llm": "tsx runner-llm.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
