@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TakePill</string>
+    <string name="title_activity_main">TakePill</string>
+    <string name="package_name">app.takepill.mobile</string>
+    <string name="custom_url_scheme">app.takepill.mobile</string>
+</resources>

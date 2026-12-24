@@ -124,8 +124,8 @@ export function MemberSwitcher({ disabled = false }: { disabled?: boolean } = {}
   );
 }
 
-export function ProfilesWorkspace({ demo, onExitDemo, disabled = false }: {
-  demo: boolean; onExitDemo: () => void; disabled?: boolean;
+export function ProfilesWorkspace({ demo, onExitDemo, disabled = false, webDavFetch }: {
+  demo: boolean; onExitDemo: () => void; disabled?: boolean; webDavFetch?: typeof globalThis.fetch;
 }) {
   if (demo) return (
     <div className="profiles-toolbar" aria-label="演示模式下的家庭成员">
@@ -133,10 +133,10 @@ export function ProfilesWorkspace({ demo, onExitDemo, disabled = false }: {
       <div className="pc-actions"><button type="button" className="button button-secondary" disabled={disabled} onClick={onExitDemo}>退出演示，管理家庭成员</button></div>
     </div>
   );
-  return <LocalProfilesWorkspace disabled={disabled} />;
+  return <LocalProfilesWorkspace disabled={disabled} webDavFetch={webDavFetch} />;
 }
 
-function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
+function LocalProfilesWorkspace({ disabled, webDavFetch }: { disabled: boolean; webDavFetch?: typeof globalThis.fetch }) {
   const { profiles, activeProfileId, profileEpoch, selectProfile, saveProfile, removeProfile, load, loading, storageError } = useAppStore();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [deletion, setDeletion] = useState<{ profile: FamilyProfile; epoch: number } | null>(null);
@@ -302,7 +302,7 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
         fileName: webDavFileName || DEFAULT_WEBDAV_SYNC_FILENAME,
         ...(webDavUser ? { username: webDavUser } : {}),
         ...(webDavPassword ? { password: webDavPassword } : {}),
-      });
+      }, webDavFetch ? { fetch: webDavFetch } : undefined);
       const receipt = await adapter.pushEncryptedSnapshot(envelope);
       setBackupNotice(`已加密上传至 WebDAV（${receipt.syncedAt}，版本：${receipt.remoteRevision.slice(0, 16)}）。`);
     } catch (error) {
@@ -323,7 +323,7 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
         fileName: webDavFileName || DEFAULT_WEBDAV_SYNC_FILENAME,
         ...(webDavUser ? { username: webDavUser } : {}),
         ...(webDavPassword ? { password: webDavPassword } : {}),
-      });
+      }, webDavFetch ? { fetch: webDavFetch } : undefined);
       const remote = await adapter.pullEncryptedSnapshot();
       if (!remote) {
         setBackupNotice('远端 WebDAV 尚未找到对应的加密备份文件。');

@@ -1,0 +1,45 @@
+{
+  "name": "@takepill/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TakePill 本地优先家庭用药安全手机端（Capacitor Android）",
+  "scripts": {
+    "assets:prepare": "tsx scripts/prepare-assets.ts",
+    "dev": "pnpm run assets:prepare && vite",
+    "build": "pnpm run assets:prepare && vite build",
+    "sync:android": "pnpm run build && cap sync android",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "pnpm run assets:prepare && vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/camera": "9.0.2",
+    "@capacitor/clipboard": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/preferences": "9.0.3",
+    "@capacitor/share": "9.0.3",
+    "@fontsource-variable/geist": "5.3.0",
+    "@takepill/core": "workspace:*",
+    "@takepill/shared": "workspace:*",
+    "@takepill/ui": "workspace:*",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "sql.js": "1.13.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "@tailwindcss/vite": "4.1.18",
+    "@types/node": "22.20.5",
+    "@types/react": "19.2.13",
+    "@types/react-dom": "19.2.3",
+    "@types/sql.js": "1.4.9",
+    "@vitejs/plugin-react": "5.1.2",
+    "tailwindcss": "4.1.18",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "4.1.12"
+  }
+}

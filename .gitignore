@@ -34,3 +34,18 @@ Thumbs.db
 !家庭药箱/就医一页纸/
 家庭药箱/就医一页纸/*
 !家庭药箱/就医一页纸/.gitkeep
+
+# Electron desktop generated artifacts and bundled drug db copies
+apps/desktop/out/
+apps/desktop/release/
+apps/desktop/resources/
+apps/desktop/src/renderer/public/assets/
+
+# Capacitor mobile generated artifacts, synced web bundles and drug db copies
+apps/mobile/dist/
+apps/mobile/public/assets/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties

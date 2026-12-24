@@ -2,9 +2,13 @@ packages:
   - 'packages/*'
   - 'apps/web-edge'
   - 'apps/mcp-server'
+  - 'apps/desktop'
+  - 'apps/mobile'
   - 'scripts/build-db'
   - 'evals'
 allowBuilds:
   esbuild: true
+  electron: true
+  electron-winstaller: false
 minimumReleaseAgeExclude:
   - lucide-react@1.81.0

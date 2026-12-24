@@ -59,6 +59,7 @@ export interface ShellHostOptions {
   readonly settingsStore?: ModelSettingsStore;
   readonly safetyPrefsStore?: SafetyPreferencesStore;
   readonly emergencyAdapter?: EmergencyActionAdapter;
+  readonly webDavFetch?: typeof globalThis.fetch;
   readonly evalManifest?: ModelEvalManifest;
   readonly allowProxy?: boolean;
   readonly onPrintHandoff?: (document: HandoffDocument) => void | Promise<void>;
@@ -952,7 +953,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
           />
         </div>
       )}
-      {view === 'profiles' && <ProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} />}
+      {view === 'profiles' && <ProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} {...(host?.webDavFetch !== undefined ? { webDavFetch: host.webDavFetch } : {})} />}
       {view === 'chat' && chat}
       {view === 'chat' && !demoMode && legacyCards.length > 0 && <details className="pc-details"><summary>旧版操作卡（{legacyCards.length}）</summary><div className="stack">{legacyCards.map(renderProposal)}</div></details>}
     </main>

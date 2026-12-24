@@ -1,0 +1,28 @@
+appId: app.takepill.desktop
+productName: TakePill
+directories:
+  output: release
+asar: true
+files:
+  - out/**/*
+  - package.json
+  - "!node_modules/**/*"
+extraResources:
+  - from: resources
+    to: takepill-assets
+    filter:
+      - takepill.db.gz
+      - takepill.manifest.json
+      - sql-wasm.wasm
+      - icon.png
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+  signAndEditExecutable: false
+  icon: resources/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true

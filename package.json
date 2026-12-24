@@ -5,6 +5,12 @@
   "scripts": {
     "build:engine": "pnpm --filter @takepill/mcp-server build",
     "check:workshop": "node scripts/check-workshop.mjs",
+    "desktop:dev": "pnpm --filter @takepill/desktop dev",
+    "desktop:build": "pnpm --filter @takepill/desktop build",
+    "desktop:pack:win": "pnpm --filter @takepill/desktop pack:win",
+    "mobile:dev": "pnpm --filter @takepill/mobile dev",
+    "mobile:build": "pnpm --filter @takepill/mobile build",
+    "mobile:sync:android": "pnpm --filter @takepill/mobile sync:android",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }
