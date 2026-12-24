@@ -1,7 +1,7 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { openDatabase, type DatabaseReader } from '@takepill/core/browser';
-import { BrowserStorageAdapter, Shell, migrateLegacyStorage, readDemoSessionId } from '@takepill/ui';
+import type { DatabaseReader } from '@takepill/core/browser';
+import { BrowserDrugDbAdapter, BrowserEmergencyActionAdapter, BrowserStorageAdapter, Shell, migrateLegacyStorage, readDemoSessionId } from '@takepill/ui';
 import type { SqlJsStatic } from 'sql.js';
 import '@fontsource-variable/geist';
 import './styles.css';
@@ -49,13 +49,16 @@ function loadSqlJs(): Promise<SqlJsStatic> {
 function App({ storageWarning }: { storageWarning: string | null }) {
   const [database, setDatabase] = useState<DatabaseState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const emergencyAdapter = useMemo(() => new BrowserEmergencyActionAdapter(), []);
 
   useEffect(() => {
     let disposed = false;
     let reader: DatabaseReader | undefined;
     void (async () => {
       try {
-        const opened = await openDatabase(new BrowserStorageAdapter(publicVersion ? `/assets/takepill.db.gz?v=${publicVersion}` : undefined), loadSqlJs);
+        const storage = new BrowserStorageAdapter(publicVersion ? `/assets/takepill.db.gz?v=${publicVersion}` : undefined);
+        const drugDb = new BrowserDrugDbAdapter(storage, loadSqlJs);
+        const opened = await drugDb.open();
         if (disposed) { opened.close(); return; }
         reader = opened;
         // Opening a SQLite file does not guarantee that the required schema can be read.
@@ -96,7 +99,11 @@ function App({ storageWarning }: { storageWarning: string | null }) {
           <span>可以继续使用当前药箱；如需保留旧数据，请先不要清除浏览器站点数据，然后重试。</span>
         </div>
       )}
-      <Shell publicDemo={Boolean(publicVersion)} db={database.status === 'ready' ? database.db : null} />
+      <Shell
+        publicDemo={Boolean(publicVersion)}
+        db={database.status === 'ready' ? database.db : null}
+        host={{ emergencyAdapter }}
+      />
     </>
   );
 }

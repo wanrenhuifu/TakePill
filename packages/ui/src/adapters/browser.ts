@@ -1,7 +1,22 @@
-import { assertApprovedPublicSourceRequest, decodeDrugDatabase, MAX_EXTERNAL_RESPONSE_BYTES } from '@takepill/core/browser';
-import type { HttpAdapter, HttpResponse, MediaAdapter, MediaSource, MedicationImage, StorageAdapter } from '@takepill/shared';
+import { assertApprovedPublicSourceRequest, decodeDrugDatabase, MAX_EXTERNAL_RESPONSE_BYTES, openDatabase, type SqlJsLoader } from '@takepill/core/browser';
+import type {
+  DatabaseReader,
+  DrugDbAdapter,
+  EmergencyActionAdapter,
+  EmergencyHandoverCard,
+  ExternalDrugSourceAdapter,
+  HttpAdapter,
+  HttpResponse,
+  MediaAdapter,
+  MediaSource,
+  MedicationImage,
+  PlatformAdapters,
+  StorageAdapter,
+  SyncAdapter,
+  WorkspaceStorageAdapter,
+} from '@takepill/shared';
 import { MAX_MEDICATION_IMAGE_EDGE_PX, MedicationImageSchema } from '@takepill/shared';
-import { repository } from '../storage/repository';
+import { clearAllLocalData, exportLocalBackup, repository, restoreLocalBackup } from '../storage/repository';
 
 export { decodeDrugDatabase };
 
@@ -29,14 +44,40 @@ export class BrowserStorageAdapter implements StorageAdapter {
 export class BrowserHttpAdapter implements HttpAdapter {
   public async request(request: Parameters<HttpAdapter['request']>[0]): Promise<HttpResponse> {
     const url = assertApprovedPublicSourceRequest(request);
-    const response = await fetch(url.href, {
-      method: request.method,
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(request.timeoutMs),
-    });
+    const timeoutSignal = AbortSignal.timeout(request.timeoutMs);
+    let abortCleanup: (() => void) | undefined;
+    let signal: AbortSignal = timeoutSignal;
+    if (request.signal) {
+      if (typeof AbortSignal.any === 'function') {
+        signal = AbortSignal.any([timeoutSignal, request.signal]);
+      } else {
+        const controller = new AbortController();
+        const abort = (reason: unknown) => controller.abort(reason);
+        const onTimeout = () => abort(timeoutSignal.reason);
+        const onExternal = () => abort(request.signal?.reason);
+        if (request.signal.aborted) onExternal();
+        else request.signal.addEventListener('abort', onExternal, { once: true });
+        timeoutSignal.addEventListener('abort', onTimeout, { once: true });
+        abortCleanup = () => {
+          timeoutSignal.removeEventListener('abort', onTimeout);
+          request.signal?.removeEventListener('abort', onExternal);
+        };
+        signal = controller.signal;
+      }
+    }
+    let response: Response;
+    try {
+      response = await fetch(url.href, {
+        method: request.method,
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        signal,
+      });
+    } finally {
+      abortCleanup?.();
+    }
     const headers = Object.fromEntries(response.headers.entries());
     const empty = { status: response.status, headers, body: new Uint8Array() };
     if (!response.ok || request.method === 'HEAD' || !response.body) {
@@ -131,4 +172,87 @@ export class BrowserMediaAdapter implements MediaAdapter {
       input.click();
     });
   }
+}
+
+export class BrowserDrugDbAdapter implements DrugDbAdapter {
+  public readonly kind = 'SQL_JS' as const;
+  public constructor(
+    private readonly storage: StorageAdapter,
+    private readonly loadSqlJs: SqlJsLoader,
+  ) {}
+  public open(): Promise<DatabaseReader> {
+    return openDatabase(this.storage, this.loadSqlJs);
+  }
+}
+
+export class BrowserWorkspaceStorageAdapter implements WorkspaceStorageAdapter {
+  public async loadWorkspace() {
+    const backup = await exportLocalBackup();
+    if (backup.profiles.length === 0 && backup.cabinetItems.length === 0) return null;
+    return backup;
+  }
+  public async saveWorkspace(backup: Parameters<WorkspaceStorageAdapter['saveWorkspace']>[0]): Promise<void> {
+    await restoreLocalBackup(backup, 'replace');
+  }
+  public async clearWorkspace(): Promise<void> {
+    await clearAllLocalData({ includeSettings: false });
+  }
+}
+
+const SAFE_TEL_RE = /^[\d+*#-]{3,32}$/;
+
+export class BrowserEmergencyActionAdapter implements EmergencyActionAdapter {
+  public async openDialer(phoneNumber: string): Promise<void> {
+    const cleaned = phoneNumber.replace(/[\s()-]+/g, '');
+    if (!SAFE_TEL_RE.test(cleaned)) {
+      throw new Error('无效的拨号号码格式，已拒绝唤起拨号盘。');
+    }
+    if (typeof document === 'undefined') {
+      throw new Error('当前环境不支持唤起系统拨号盘。');
+    }
+    const link = document.createElement('a');
+    link.href = `tel:${cleaned}`;
+    link.rel = 'noopener noreferrer';
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+    }
+  }
+  public async copyHandoverText(text: string): Promise<void> {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      throw new Error('当前浏览器不支持自动复制，请展开全文手动复制。');
+    }
+    await navigator.clipboard.writeText(text);
+  }
+  public async shareHandoverCard(card: EmergencyHandoverCard): Promise<void> {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      await navigator.share({
+        title: '紧急用药交接卡',
+        text: card.plainTextForWeChat,
+      });
+      return;
+    }
+    await this.copyHandoverText(card.plainTextForWeChat);
+  }
+}
+
+export function createBrowserPlatformAdapters(options: {
+  readonly loadSqlJs: SqlJsLoader;
+  readonly dbUrl?: string;
+  readonly sync?: SyncAdapter;
+  readonly externalDrugSources?: readonly ExternalDrugSourceAdapter[];
+}): PlatformAdapters {
+  const storage = new BrowserStorageAdapter(options.dbUrl);
+  return {
+    drugDb: new BrowserDrugDbAdapter(storage, options.loadSqlJs),
+    storage,
+    workspaceStorage: new BrowserWorkspaceStorageAdapter(),
+    media: new BrowserMediaAdapter(),
+    http: new BrowserHttpAdapter(),
+    emergency: new BrowserEmergencyActionAdapter(),
+    ...(options.sync ? { sync: options.sync } : {}),
+    ...(options.externalDrugSources ? { externalDrugSources: options.externalDrugSources } : {}),
+  };
 }

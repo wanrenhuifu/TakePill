@@ -1,11 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   BriefcaseMedical, FlaskConical, History, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pill,
-  Pencil, Plus, SearchCheck, Settings, Trash2, TriangleAlert, Users, X, type LucideIcon,
+  Pencil, Plus, Settings, Stethoscope, Trash2, TriangleAlert, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { PersonaMode } from '@takepill/shared';
 
-export type WorkspaceView = 'chat' | 'audit' | 'quick-check' | 'profiles';
+export type WorkspaceView = 'chat' | 'audit' | 'profiles';
 
 type Session = { id: string; title: string };
 
@@ -23,6 +24,8 @@ type WorkspaceNavigationProps = {
   onDeleteSession: (id: string) => void;
   demo: boolean;
   onToggleDemo: () => void;
+  personaMode?: PersonaMode;
+  onTogglePersona?: () => void;
   onSettings: () => void;
   highRiskCount: number;
   disabled?: boolean;
@@ -30,8 +33,7 @@ type WorkspaceNavigationProps = {
 
 const views = [
   { id: 'chat', title: '安全问答', Icon: MessageSquareText },
-  { id: 'audit', title: '家庭药箱与体检', Icon: BriefcaseMedical },
-  { id: 'quick-check', title: '买前查一查', Icon: SearchCheck },
+  { id: 'audit', title: '家庭药箱', Icon: BriefcaseMedical },
   { id: 'profiles', title: '成员档案管理', Icon: Users },
 ] as const satisfies readonly { id: WorkspaceView; title: string; Icon: LucideIcon }[];
 
@@ -139,6 +141,22 @@ function NavigationBody({ props, compact = false, afterAction, openSettings, ope
         </section>}
     </div>
     <div className="pc-nav-bottom">
+      {props.onTogglePersona && (
+        <button
+          type="button"
+          className="pc-nav-control pc-nav-persona"
+          role="switch"
+          aria-label="冷静专业模式"
+          aria-checked={props.personaMode === 'clinical'}
+          title={compact ? `冷静专业模式：${props.personaMode === 'clinical' ? '已开启' : '未开启'}` : undefined}
+          disabled={disabled}
+          onClick={() => go(props.onTogglePersona!)}
+        >
+          <Icon as={Stethoscope} />
+          <span className="pc-nav-label">{props.personaMode === 'clinical' ? '冷静专业模式' : '恢复子模式'}</span>
+          <span className="pc-nav-switch" aria-hidden="true" />
+        </button>
+      )}
       <button type="button" className="pc-nav-control pc-nav-demo" role="switch" aria-label="免 Key Demo" aria-checked={demo} title={compact ? `免 Key Demo：${demo ? '已开启' : '未开启'}` : undefined} disabled={disabled} onClick={() => go(props.onToggleDemo)}><Icon as={FlaskConical} /><span className="pc-nav-label">免 Key Demo</span><span className="pc-nav-switch" aria-hidden="true" /></button>
       <button type="button" className="pc-nav-control" aria-label="模型与 MCP 设置" title={compact ? '模型与 MCP 设置' : undefined} disabled={disabled} onClick={openSettings}><Icon as={Settings} /><span className="pc-nav-label">模型与 MCP 设置</span></button>
     </div>

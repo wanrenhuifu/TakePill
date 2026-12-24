@@ -228,6 +228,15 @@ describe('browser BYOK', () => {
     expect(request?.body).not.toMatch(/member|profile|cabinet|key/i);
   });
 
+  it('accepts SSE initialize responses in testMcpConnection and rejects malformed percent-encoded URLs without URIError', async () => {
+    const sse = `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-11-25' } })}\n\n`;
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', send);
+    await expect(testMcpConnection('https://mcp.invalid/mcp')).resolves.toBeUndefined();
+
+    await expect(testMcpConnection('https://example.com/%E0%A4%A')).rejects.toThrow('受信任的外部 HTTPS');
+  });
+
   it('builds a composite evidence adapter including MCP only when mcpUrl is valid', async () => {
     const withoutMcp = createBrowserModel(config);
     expect(withoutMcp.hasMcpEndpoint).toBe(false);

@@ -40,7 +40,10 @@ export function useChatHistory(profileId: string | null, enabled: boolean) {
     return () => subscription.unsubscribe();
   }, [session]);
 
-  function append(entry: ChatEntry) {
+  function append(entry: ChatEntry): { key: SessionKey; saved: Promise<number | undefined> } {
+    if (!enabled) {
+      return { key: { owner, id: '' }, saved: Promise.resolve(undefined) };
+    }
     const current = selected.current;
     const create = current?.owner !== owner;
     const key = create ? { owner, id: crypto.randomUUID() } : current;

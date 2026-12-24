@@ -1,5 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { getProviderPreset, isProxyEligibleUrl, PROVIDER_PRESETS, type ProviderId } from '@takepill/shared';
+import {
+  DEFAULT_SAFETY_PREFERENCES,
+  getProviderPreset,
+  isProxyEligibleUrl,
+  lookupModelEvalStatus,
+  PROVIDER_PRESETS,
+  type ModelEvalManifest,
+  type PersonaMode,
+  type ProviderId,
+  type SafetyPreferences,
+} from '@takepill/shared';
 import {
   emptyModelSettings,
   readModelSettings,
@@ -11,6 +21,7 @@ import {
   type ModelSettings,
   type ModelSettingsStore,
 } from '../model';
+import { readSafetyPreferences, saveSafetyPreferences, type SafetyPreferencesStore } from '../preferences';
 
 function formatConnectionFeedback(result: ConnectionTestResult, config: ModelSettings): { text: string; error?: boolean } {
   const preset = getProviderPreset(result.providerId);
@@ -66,10 +77,21 @@ export interface SettingsProps {
   onSaved?: (config: ModelSettings) => void;
   settingsStore?: ModelSettingsStore;
   allowProxy?: boolean;
+  safetyPrefsStore?: SafetyPreferencesStore;
+  onSafetyPrefsSaved?: (prefs: SafetyPreferences) => void;
+  evalManifest?: ModelEvalManifest;
 }
 
-export function Settings({ onSaved, settingsStore, allowProxy = true }: SettingsProps = {}) {
+export function Settings({
+  onSaved,
+  settingsStore,
+  allowProxy = true,
+  safetyPrefsStore,
+  onSafetyPrefsSaved,
+  evalManifest,
+}: SettingsProps = {}) {
   const [config, setConfig] = useState(emptyModelSettings);
+  const [safetyPrefs, setSafetyPrefs] = useState<SafetyPreferences>(DEFAULT_SAFETY_PREFERENCES);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [probing, setProbing] = useState(false);
@@ -85,8 +107,14 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
 
   useEffect(() => {
     let active = true;
-    void readModelSettings(settingsStore).then((value) => {
-      if (active) setConfig(value);
+    void Promise.all([
+      readModelSettings(settingsStore),
+      readSafetyPreferences(safetyPrefsStore).catch(() => DEFAULT_SAFETY_PREFERENCES),
+    ]).then(([value, prefs]) => {
+      if (active) {
+        setConfig(value);
+        setSafetyPrefs(prefs);
+      }
     }).catch(() => {
       if (active) {
         setFeedback({
@@ -98,7 +126,7 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
       }
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [settingsStore]);
+  }, [settingsStore, safetyPrefsStore]);
 
   function update<K extends keyof ModelSettings>(key: K, value: ModelSettings[K]) {
     setConfig((current) => ({ ...current, [key]: value }));
@@ -181,8 +209,16 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
     try {
       const saved = await saveModelSettings({ ...config, proxyEnabled: proxyAvailable ? config.proxyEnabled : false }, settingsStore);
       setConfig(saved);
+      const savedEval = lookupModelEvalStatus(saved.providerId, saved.model, evalManifest);
+      const nextPrefs: SafetyPreferences = {
+        ...safetyPrefs,
+        allowGreenFromModelMemory: savedEval.status === 'VERIFIED' ? safetyPrefs.allowGreenFromModelMemory : false,
+      };
+      const savedPrefs = await saveSafetyPreferences(nextPrefs, safetyPrefsStore);
+      setSafetyPrefs(savedPrefs);
       setFeedback({ text: `已保存在${settingsStore?.storageLabel ?? '本机 IndexedDB'}，未发送成员或药箱数据。` });
       onSaved?.(saved);
+      onSafetyPrefsSaved?.(savedPrefs);
     } catch (error) {
       setFeedback({ text: error instanceof Error && error.name === 'Error' ? error.message : '无法保存本机设置，请检查浏览器权限。', error: true });
     } finally {
@@ -210,6 +246,8 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
   const visionProxyEligible = !config.reuseMainForVision
     && isProxyEligibleUrl(visionBaseUrlForProxy, visionPreset.allowProxy);
   const proxyAvailable = allowProxy && (mainProxyEligible || visionProxyEligible);
+  const evalInfo = lookupModelEvalStatus(config.providerId, config.model, evalManifest);
+  const evalVerified = evalInfo.status === 'VERIFIED';
 
   return (
     <section className="settings-panel">
@@ -266,8 +304,17 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
           </div>
           <p className="muted">
             协议：{preset.protocol} · 识图：{config.reuseMainForVision
-              ? `复用主模型${config.model.trim() ? `（${config.model.trim()}）` : '（未填写）'}`
+              ? `默认使用主模型${config.model.trim() ? `（${config.model.trim()}）` : '（填写主模型后自动启用）'}`
               : (config.visionModel.trim() || '未配置独立模型')}
+          </p>
+          <p className="eval-badge-row">
+            <span className="eval-badge" data-status={evalInfo.status}>
+              {evalInfo.status === 'VERIFIED'
+                ? '已通过本版安全评测'
+                : evalInfo.status === 'FAILED'
+                  ? '未通过评测 · 已自动收紧信任策略'
+                  : '未经本版安全评测 · 已自动收紧信任策略'}
+            </span>
           </p>
           <div className="settings-actions">
             <button
@@ -287,80 +334,121 @@ export function Settings({ onSaved, settingsStore, allowProxy = true }: Settings
           )}
         </fieldset>
 
+        <details className="pc-details settings-vision-advanced" open={!config.reuseMainForVision ? true : undefined}>
+          <summary>进阶：识图测试与独立视觉模型（默认使用主模型）</summary>
+          <fieldset disabled={loading || saving} className="stack">
+            <p className="muted">现在主流大模型大多已原生支持多模态识图，填写上方主模型后即可直接拍药盒识别；仅在主模型不支持图片或你想单独切换识图模型时，再调整这里。</p>
+            <label className="settings-checkbox">
+              <input
+                type="checkbox"
+                checked={config.reuseMainForVision}
+                onChange={(event) => update('reuseMainForVision', event.currentTarget.checked)}
+              />
+              <span>复用主模型识图</span>
+            </label>
+            {!config.reuseMainForVision && (
+              <>
+                <div className="form-grid">
+                  <label>
+                    视觉厂商预设
+                    <select
+                      aria-label="视觉厂商预设"
+                      value={config.visionProviderId}
+                      onChange={(event) => selectVisionProvider(event.currentTarget.value as ProviderId)}
+                    >
+                      {PROVIDER_PRESETS.map((item) => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    独立视觉模型名称
+                    <input
+                      value={config.visionModel}
+                      onChange={(event) => update('visionModel', event.currentTarget.value)}
+                      placeholder="填写支持图片输入的模型名"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label>
+                    独立视觉服务地址
+                    <input
+                      type="url"
+                      value={config.visionBaseUrl}
+                      onChange={(event) => update('visionBaseUrl', event.currentTarget.value)}
+                      placeholder={config.visionProviderId === config.providerId ? '留空将复用主模型服务地址' : (visionPreset.defaultBaseUrl || 'https://api.example.com/v1')}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label>
+                    视觉模型 API Key
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={config.visionApiKey}
+                      onChange={(event) => update('visionApiKey', event.currentTarget.value)}
+                      placeholder={config.visionProviderId === config.providerId ? '同厂商可留空以复用主 Key' : '本机无鉴权服务可留空'}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+            <p className="muted">不复用主模型时，视觉配置留空则自动回退为手动录入。</p>
+            <div className="settings-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={loading || saving || visionTesting
+                  || !(config.reuseMainForVision ? config.model.trim() : config.visionModel.trim())}
+                onClick={() => void runVisionProbe()}
+              >
+                {visionTesting ? '正在测试识图…' : '测试视觉能力（发送 32×32 测试图）'}
+              </button>
+              <span className="muted">只发送一张 32×32 测试图，不附带成员、药箱或聊天记录。</span>
+            </div>
+            {visionFeedback && (
+              <p role={visionFeedback.error ? 'alert' : 'status'} className={visionFeedback.error ? 'warning-card' : 'success-note'}>
+                {visionFeedback.text}
+              </p>
+            )}
+          </fieldset>
+        </details>
+
         <fieldset disabled={loading || saving} className="stack">
-          <legend>视觉模型（药盒/说明书识图）</legend>
+          <legend>安全审核与交互偏好</legend>
+          <div className="form-grid">
+            <label>
+              助手沟通风格
+              <select
+                aria-label="助手沟通风格"
+                value={safetyPrefs.personaMode}
+                onChange={(event) => setSafetyPrefs((current) => ({ ...current, personaMode: event.currentTarget.value as PersonaMode }))}
+              >
+                <option value="companion">恢复子（默认暖心搭档）</option>
+                <option value="clinical">冷静专业模式（无角色口吻）</option>
+              </select>
+            </label>
+          </div>
+          <p className="muted">风险灯、数字、证据编号、AI 补充提示与免责声明始终由严谨组件渲染，不受沟通风格影响。</p>
           <label className="settings-checkbox">
             <input
               type="checkbox"
-              checked={config.reuseMainForVision}
-              onChange={(event) => update('reuseMainForVision', event.currentTarget.checked)}
+              checked={safetyPrefs.supervisorEnabled}
+              onChange={(event) => setSafetyPrefs((current) => ({ ...current, supervisorEnabled: event.currentTarget.checked }))}
             />
-            <span>复用主模型识图</span>
+            <span>高风险/灰灯/剂量/急症/停换药时启用按需安全审核员（Safety Supervisor）</span>
           </label>
-          {!config.reuseMainForVision && (
-            <>
-              <div className="form-grid">
-                <label>
-                  视觉厂商预设
-                  <select
-                    aria-label="视觉厂商预设"
-                    value={config.visionProviderId}
-                    onChange={(event) => selectVisionProvider(event.currentTarget.value as ProviderId)}
-                  >
-                    {PROVIDER_PRESETS.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  独立视觉模型名称
-                  <input
-                    value={config.visionModel}
-                    onChange={(event) => update('visionModel', event.currentTarget.value)}
-                    placeholder="填写支持图片输入的模型名"
-                    spellCheck={false}
-                  />
-                </label>
-                <label>
-                  独立视觉服务地址
-                  <input
-                    type="url"
-                    value={config.visionBaseUrl}
-                    onChange={(event) => update('visionBaseUrl', event.currentTarget.value)}
-                    placeholder={config.visionProviderId === config.providerId ? '留空将复用主模型服务地址' : (visionPreset.defaultBaseUrl || 'https://api.example.com/v1')}
-                    spellCheck={false}
-                  />
-                </label>
-                <label>
-                  视觉模型 API Key
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={config.visionApiKey}
-                    onChange={(event) => update('visionApiKey', event.currentTarget.value)}
-                    placeholder={config.visionProviderId === config.providerId ? '同厂商可留空以复用主 Key' : '本机无鉴权服务可留空'}
-                  />
-                </label>
-              </div>
-            </>
-          )}
-          <p className="muted">不复用主模型时，视觉配置留空则自动回退为手动录入。</p>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={loading || saving || visionTesting
-                || !(config.reuseMainForVision ? config.model.trim() : config.visionModel.trim())}
-              onClick={() => void runVisionProbe()}
-            >
-              {visionTesting ? '正在测试识图…' : '测试视觉能力（发送 32×32 测试图）'}
-            </button>
-            <span className="muted">只发送一张 32×32 测试图，不附带成员、药箱或聊天记录。</span>
-          </div>
-          {visionFeedback && (
-            <p role={visionFeedback.error ? 'alert' : 'status'} className={visionFeedback.error ? 'warning-card' : 'success-note'}>
-              {visionFeedback.text}
-            </p>
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              disabled={!evalVerified}
+              checked={evalVerified && safetyPrefs.allowGreenFromModelMemory}
+              onChange={(event) => setSafetyPrefs((current) => ({ ...current, allowGreenFromModelMemory: event.currentTarget.checked }))}
+            />
+            <span>允许已通过评测的模型凭记忆输出绿灯</span>
+          </label>
+          {!evalVerified && (
+            <p className="muted">当前模型未经安全评测，已由代码层锁死禁止记忆绿灯（不影响红/黄风险排查）。</p>
           )}
         </fieldset>
 

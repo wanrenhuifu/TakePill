@@ -106,4 +106,11 @@ describe('web-edge static assets', () => {
       await server.close();
     }
   });
+
+  it('points wrangler.jsonc assets directory to noncommercial/current rather than root dist', async () => {
+    const config = JSON.parse(await readFile(resolve(root, 'wrangler.jsonc'), 'utf8')) as { assets?: { directory?: string } };
+    expect(config.assets?.directory).toBe('./dist/noncommercial/current');
+    expect(config.assets?.directory).not.toBe('./dist');
+    expect(config.assets?.directory).not.toBe('dist');
+  });
 });

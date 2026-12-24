@@ -1,4 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
+import {
+  createWebDavSyncAdapter,
+  decryptWorkspaceBackup,
+  DEFAULT_WEBDAV_SYNC_FILENAME,
+  encryptWorkspaceBackup,
+} from '@takepill/core/browser';
 import { FamilyProfileSchema, LocalWorkspaceBackupSchema, type FamilyProfile } from '@takepill/shared';
 import { useAppStore } from '../state/useAppStore';
 import { clearAllLocalData, exportLocalBackup, restoreLocalBackup } from '../storage/repository';
@@ -27,16 +34,92 @@ export function MemberSwitcher({ disabled = false }: { disabled?: boolean } = {}
   const profiles = useAppStore((state) => state.profiles);
   const activeId = useAppStore((state) => state.activeProfileId);
   const select = useAppStore((state) => state.selectProfile);
-  const selectId = useId();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const labelId = useId();
+  const listboxId = useId();
+
+  const activeProfile = profiles.find((profile) => profile.id === activeId);
+  const activeName = activeProfile?.displayName ?? (profiles.length ? '选择成员' : '尚无成员');
+  const avatarText = activeProfile ? (Array.from(activeProfile.displayName.trim())[0] ?? '我') : '—';
+  const isDisabled = disabled || !profiles.length;
+
+  useEffect(() => {
+    if (!open) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (isDisabled && open) setOpen(false);
+  }, [isDisabled, open]);
 
   return (
-    <div className="member-switcher">
-      <label htmlFor={selectId}>当前成员</label>
-      <select id={selectId} value={activeId ?? ''} disabled={disabled || !profiles.length}
-        onChange={(event) => void select(event.target.value)}>
-        <option value="" disabled>{profiles.length ? '选择成员' : '尚无成员'}</option>
-        {profiles.map(({ id, displayName }) => <option key={id} value={id}>{displayName}</option>)}
-      </select>
+    <div className="member-switcher member-switcher-custom" ref={containerRef}>
+      <span id={labelId} className="sr-only">当前成员</span>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="member-trigger"
+        disabled={isDisabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listboxId}
+        aria-labelledby={labelId}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="member-avatar" aria-hidden="true">{avatarText}</span>
+        <span className="member-trigger-meta">
+          <span className="member-trigger-label">当前成员</span>
+          <span className="member-trigger-name">{activeName}</span>
+        </span>
+        <ChevronDown
+          size={16}
+          strokeWidth={1.75}
+          className={`member-chevron${open ? ' member-chevron-open' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+      {open && (
+        <ul id={listboxId} className="member-popover" role="listbox" aria-label="切换家庭成员">
+          {profiles.map(({ id, displayName }) => {
+            const selected = id === activeId;
+            return (
+              <li key={id} role="presentation">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`member-option${selected ? ' member-option-selected' : ''}`}
+                  onClick={() => {
+                    setOpen(false);
+                    if (!selected) void select(id);
+                    triggerRef.current?.focus();
+                  }}
+                >
+                  <span className="member-option-name">{displayName}</span>
+                  {selected && <Check size={16} strokeWidth={2} className="member-option-check" aria-hidden="true" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -62,6 +145,11 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const [backupError, setBackupError] = useState('');
+  const [syncPassphrase, setSyncPassphrase] = useState('');
+  const [webDavUrl, setWebDavUrl] = useState('');
+  const [webDavUser, setWebDavUser] = useState('');
+  const [webDavPassword, setWebDavPassword] = useState('');
+  const [webDavFileName, setWebDavFileName] = useState(DEFAULT_WEBDAV_SYNC_FILENAME);
   const savingEditorRef = useRef(false);
   const blocked = disabled || loading || deleting || backupBusy;
 
@@ -158,6 +246,103 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
     }
   }
 
+  async function handleExportEncryptedBackup() {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const backup = await exportLocalBackup();
+      const envelope = await encryptWorkspaceBackup(backup, syncPassphrase);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `takepill-backup-${backup.exportedAt.slice(0, 10)}.enc.json`;
+      document.body.append(link);
+      try { link.click(); } finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      setBackupNotice(`已导出加密备份（${backup.profiles.length} 份档案与 ${backup.cabinetItems.length} 条药箱记录，AES-256-GCM 端到端加密，不含 API Key）。`);
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : '导出加密备份失败，请重试。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreEncryptedFile(file: File) {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const raw: unknown = JSON.parse(await file.text());
+      const backup = await decryptWorkspaceBackup(raw, syncPassphrase);
+      if (!window.confirm(`确认从加密备份恢复 ${backup.profiles.length} 份档案与 ${backup.cabinetItems.length} 条药箱记录？这将替换当前本机档案、药箱和对话记录。`)) {
+        return;
+      }
+      const restored = await restoreLocalBackup(backup, 'replace');
+      await load();
+      setBackupNotice(`已解密并恢复 ${restored.profiles} 份档案与 ${restored.cabinetItems} 条药箱记录。`);
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : '无法读取或解密该加密备份文件，现有本地数据保持不变。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleWebDavPush() {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const backup = await exportLocalBackup();
+      const envelope = await encryptWorkspaceBackup(backup, syncPassphrase);
+      const adapter = createWebDavSyncAdapter({
+        endpointUrl: webDavUrl,
+        fileName: webDavFileName || DEFAULT_WEBDAV_SYNC_FILENAME,
+        ...(webDavUser ? { username: webDavUser } : {}),
+        ...(webDavPassword ? { password: webDavPassword } : {}),
+      });
+      const receipt = await adapter.pushEncryptedSnapshot(envelope);
+      setBackupNotice(`已加密上传至 WebDAV（${receipt.syncedAt}，版本：${receipt.remoteRevision.slice(0, 16)}）。`);
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : 'WebDAV 加密上传失败，请检查网络或配置。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleWebDavPull() {
+    if (blocked) return;
+    setBackupBusy(true);
+    setBackupNotice('');
+    setBackupError('');
+    try {
+      const adapter = createWebDavSyncAdapter({
+        endpointUrl: webDavUrl,
+        fileName: webDavFileName || DEFAULT_WEBDAV_SYNC_FILENAME,
+        ...(webDavUser ? { username: webDavUser } : {}),
+        ...(webDavPassword ? { password: webDavPassword } : {}),
+      });
+      const remote = await adapter.pullEncryptedSnapshot();
+      if (!remote) {
+        setBackupNotice('远端 WebDAV 尚未找到对应的加密备份文件。');
+        return;
+      }
+      const backup = await decryptWorkspaceBackup(remote.envelope, syncPassphrase);
+      if (!window.confirm(`确认从 WebDAV 加密备份恢复 ${backup.profiles.length} 份档案与 ${backup.cabinetItems.length} 条药箱记录？这将替换当前本机档案、药箱和对话记录。`)) {
+        return;
+      }
+      const restored = await restoreLocalBackup(backup, 'replace');
+      await load();
+      setBackupNotice(`已从 WebDAV 拉取并恢复 ${restored.profiles} 份档案与 ${restored.cabinetItems} 条药箱记录。`);
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : 'WebDAV 拉取或解密失败，现有本地数据保持不变。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
       <header className="profiles-toolbar" aria-label="家庭档案管理">
@@ -187,6 +372,92 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
               清空本机所有档案与药箱
             </button>
           </div>
+          <div className="backup-encrypted-section stack">
+            <h3>端到端加密备份（.enc.json）</h3>
+            <p className="muted">使用口令在本地执行 AES-256-GCM 加密，仅保存档案与药箱，不含 API Key 或模型配置。口令仅在当前内存使用，不写入本机存储。</p>
+            <div className="form-grid">
+              <label>
+                加密备份口令（至少 8 位，仅本机使用）
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={syncPassphrase}
+                  disabled={blocked}
+                  onChange={(event) => setSyncPassphrase(event.target.value)}
+                  placeholder="输入至少 8 位加密口令"
+                />
+              </label>
+            </div>
+            <div className="pc-actions">
+              <button type="button" className="button button-secondary" disabled={blocked} onClick={() => void handleExportEncryptedBackup()}>
+                导出加密备份（.enc.json）
+              </button>
+              <label className="button button-secondary file-button">
+                从加密备份恢复（.enc.json）
+                <input type="file" accept="application/json,.json" disabled={blocked} onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (file) void handleRestoreEncryptedFile(file);
+                }} />
+              </label>
+            </div>
+          </div>
+          <details className="pc-details sync-webdav-panel">
+            <summary>自带网盘端到端加密同步（WebDAV，可选）</summary>
+            <div className="stack">
+              <p className="muted">所有数据在上传前先用上方口令在本地 AES-GCM 加密，网盘厂商看不到明文；网盘密码与加密口令仅在本次操作期间保存在内存，不落盘，也不会自动上传。</p>
+              <div className="form-grid">
+                <label>
+                  WebDAV 目录地址
+                  <input
+                    type="url"
+                    value={webDavUrl}
+                    disabled={blocked}
+                    onChange={(event) => setWebDavUrl(event.target.value)}
+                    placeholder="https://dav.example.com/takepill"
+                    spellCheck={false}
+                  />
+                </label>
+                <label>
+                  WebDAV 用户名（可留空）
+                  <input
+                    value={webDavUser}
+                    disabled={blocked}
+                    onChange={(event) => setWebDavUser(event.target.value)}
+                    spellCheck={false}
+                  />
+                </label>
+                <label>
+                  WebDAV 应用密码（仅内存使用）
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={webDavPassword}
+                    disabled={blocked}
+                    onChange={(event) => setWebDavPassword(event.target.value)}
+                  />
+                </label>
+                <label>
+                  同步文件名
+                  <input
+                    value={webDavFileName}
+                    disabled={blocked}
+                    onChange={(event) => setWebDavFileName(event.target.value)}
+                    placeholder={DEFAULT_WEBDAV_SYNC_FILENAME}
+                    spellCheck={false}
+                  />
+                </label>
+              </div>
+              <div className="pc-actions">
+                <button type="button" className="button button-secondary" disabled={blocked || !webDavUrl.trim()} onClick={() => void handleWebDavPush()}>
+                  加密上传到 WebDAV
+                </button>
+                <button type="button" className="button button-secondary" disabled={blocked || !webDavUrl.trim()} onClick={() => void handleWebDavPull()}>
+                  从 WebDAV 拉取并解密恢复
+                </button>
+              </div>
+            </div>
+          </details>
           {backupNotice && <p className="muted" role="status">{backupNotice}</p>}
           {backupError && <p className="inline-error" role="alert">{backupError}</p>}
         </div>
@@ -201,6 +472,7 @@ function LocalProfilesWorkspace({ disabled }: { disabled: boolean }) {
             ['孕期', STATUS_LABELS[profile.pregnancy]], ['哺乳期', STATUS_LABELS[profile.breastfeeding]],
             ['肝功能', ORGAN_LABELS[profile.liverFunction]], ['肾功能', ORGAN_LABELS[profile.kidneyFunction]],
             ['过敏史', describeHistory(profile.allergies)], ['慢性基础病', describeHistory(profile.chronicConditions)],
+            ['紧急联系人', profile.emergencyContacts?.length ? profile.emergencyContacts.map(c => c.phone ? `${c.name}（${c.phone}）` : `${c.name}（微信）`).join('、') : '未填写'],
           ] as const;
           return (
             <li key={profile.id} className="profile-row">
@@ -304,22 +576,47 @@ function ProfileEditor({ editor, disabled, close, save }: {
   const [conditionStatus, setConditionStatus] = useState(draft.chronicConditions.status);
   const [allergies, setAllergies] = useState(draft.allergies.status === 'REPORTED' ? draft.allergies.entries.join('\n') : '');
   const [conditions, setConditions] = useState(draft.chronicConditions.status === 'REPORTED' ? draft.chronicConditions.entries.join('\n') : '');
+  const [contacts, setContacts] = useState(() => (draft.emergencyContacts ?? []).map((contact) => ({
+    name: contact.name,
+    relation: contact.relation ?? '',
+    phone: contact.phone ?? '',
+    wechatNote: contact.wechatNote ?? '',
+  })));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const update = <K extends keyof FamilyProfile>(field: K, value: FamilyProfile[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
   };
 
+  function updateContact(index: number, field: 'name' | 'relation' | 'phone' | 'wechatNote', value: string) {
+    setContacts((current) => current.map((row, idx) => idx === index ? { ...row, [field]: value } : row));
+    setError(null);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || disabled) return;
+    const cleanedContacts = contacts
+      .filter((row) => row.name.trim() || row.relation.trim() || row.phone.trim() || row.wechatNote.trim())
+      .map((row) => ({
+        name: row.name.trim(),
+        ...(row.relation.trim() ? { relation: row.relation.trim() } : {}),
+        ...(row.phone.trim() ? { phone: row.phone.trim() } : {}),
+        ...(row.wechatNote.trim() ? { wechatNote: row.wechatNote.trim() } : {}),
+      }));
+    const { emergencyContacts: _ignored, ...baseDraft } = draft;
     const parsed = FamilyProfileSchema.safeParse({
-      ...draft, allergies: history(allergyStatus, allergies), chronicConditions: history(conditionStatus, conditions),
+      ...baseDraft,
+      allergies: history(allergyStatus, allergies),
+      chronicConditions: history(conditionStatus, conditions),
+      ...(cleanedContacts.length > 0 ? { emergencyContacts: cleanedContacts } : {}),
     });
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path[0];
       setError(field === 'allergies' ? '请填写至少一项过敏史，或改选其他状态。'
-        : field === 'chronicConditions' ? '请填写至少一项慢性基础病，或改选其他状态。' : '请填写有效的成员称呼。');
+        : field === 'chronicConditions' ? '请填写至少一项慢性基础病，或改选其他状态。'
+          : field === 'emergencyContacts' ? '每位紧急联系人需填写姓名，且至少提供电话或微信联系说明。'
+            : '请填写有效的成员称呼。');
       return;
     }
     setError(null);
@@ -345,6 +642,27 @@ function ProfileEditor({ editor, disabled, close, save }: {
           <Choice label="肾功能" value={draft.kidneyFunction} options={ORGAN_LABELS} onChange={(value) => update('kidneyFunction', value)} />
           <HistoryFields label="过敏史" status={allergyStatus} entries={allergies} onStatus={setAllergyStatus} onEntries={setAllergies} />
           <HistoryFields label="慢性基础病" status={conditionStatus} entries={conditions} onStatus={setConditionStatus} onEntries={setConditions} />
+        </fieldset>
+        <fieldset className="stack" disabled={saving || disabled}>
+          <legend>紧急联系人（选填，急症交接卡使用，最多 5 位）</legend>
+          {contacts.map((contact, index) => (
+            <div key={index} className="form-grid emergency-contact-row">
+              <label>姓名<input value={contact.name} onChange={(event) => updateContact(index, 'name', event.target.value)} placeholder="如：妈妈" /></label>
+              <label>关系<input value={contact.relation} onChange={(event) => updateContact(index, 'relation', event.target.value)} placeholder="如：配偶/女儿" /></label>
+              <label>电话<input value={contact.phone} onChange={(event) => updateContact(index, 'phone', event.target.value)} placeholder="电话号码" /></label>
+              <label>微信备注<input value={contact.wechatNote} onChange={(event) => updateContact(index, 'wechatNote', event.target.value)} placeholder="如：微信置顶" /></label>
+              <div className="pc-actions">
+                <button type="button" className="button button-ghost" onClick={() => setContacts((current) => current.filter((_, idx) => idx !== index))}>移除此联系人</button>
+              </div>
+            </div>
+          ))}
+          {contacts.length < 5 && (
+            <div className="pc-actions">
+              <button type="button" className="button button-secondary" onClick={() => setContacts((current) => [...current, { name: '', relation: '', phone: '', wechatNote: '' }])}>
+                添加紧急联系人
+              </button>
+            </div>
+          )}
         </fieldset>
         {error && <p className="inline-error" role="alert">{error}</p>}
         <button type="submit" className="button button-primary" disabled={saving || disabled}>{saving ? '保存中…' : '保存本地档案'}</button>

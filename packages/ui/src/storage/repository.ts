@@ -169,6 +169,14 @@ export async function restoreLocalBackup(
       ]);
     }
     for (const profile of backup.profiles) await localDb.profiles.put(profile);
+    if (mode === 'merge') {
+      for (const item of backup.cabinetItems) {
+        const existing = await localDb.cabinetItems.get(item.id);
+        if (existing && existing.profileId !== item.profileId) {
+          throw new Error(`备份中的药品记录 ${item.id} 与现有其他成员记录冲突，已回滚本次合并导入。`);
+        }
+      }
+    }
     for (const item of backup.cabinetItems) await localDb.cabinetItems.put(item);
   });
   return { profiles: backup.profiles.length, cabinetItems: backup.cabinetItems.length };

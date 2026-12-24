@@ -7,7 +7,7 @@ const responseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options':
 
 // Hardcoded official API hostname allowlist and permitted endpoint paths.
 // Never accept arbitrary proxy hosts or local/private targets from headers or env.
-const officialProxyEndpoints: ReadonlyMap<string, RegExp> = new Map([
+export const officialProxyEndpoints: ReadonlyMap<string, RegExp> = new Map([
   ['api.openai.com', /^\/v1\/(?:chat\/completions|responses)$/],
   ['api.anthropic.com', /^\/v1\/messages$/],
   ['generativelanguage.googleapis.com', /^\/v1(?:beta)?\/models\/[A-Za-z0-9._-]+:(?:generateContent|streamGenerateContent)$/],
@@ -156,7 +156,15 @@ function createBoundedSseStream(
   let total = 0;
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
     async pull(controller) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        reader.releaseLock();
+        controller.error(error);
+        return;
+      }
+      const { done, value } = chunk;
       if (done) {
         reader.releaseLock();
         controller.close();
@@ -164,16 +172,22 @@ function createBoundedSseStream(
       }
       total += value.byteLength;
       if (total > limit) {
-        await reader.cancel();
-        reader.releaseLock();
+        try {
+          await reader.cancel();
+        } finally {
+          reader.releaseLock();
+        }
         controller.error(new Error('模型服务响应过大'));
         return;
       }
       controller.enqueue(value);
     },
     async cancel(reason) {
-      await reader.cancel(reason);
-      reader.releaseLock();
+      try {
+        await reader.cancel(reason);
+      } finally {
+        reader.releaseLock();
+      }
     },
   });
 }
@@ -296,7 +310,12 @@ app.all('/api/proxy', async (context) => {
     return context.json({ error: '不允许在 URL 查询参数中携带密钥或未授权参数', code: 'PROXY_BLOCKED' }, 403, { ...responseHeaders, ...corsHeaders });
   }
 
-  const decodedPath = decodeURIComponent(target.pathname);
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(target.pathname);
+  } catch {
+    return context.json({ error: '转发目标路径无效' }, 400, { ...responseHeaders, ...corsHeaders });
+  }
   if (decodedPath.includes('..') || decodedPath.includes('\\') || !pathPattern.test(target.pathname)) {
     return context.json({ error: '转发目标路径无效' }, 400, { ...responseHeaders, ...corsHeaders });
   }

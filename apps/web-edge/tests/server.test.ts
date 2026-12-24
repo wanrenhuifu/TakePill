@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { app } from '../src/server';
+import { OFFICIAL_PROXY_HOSTS } from '@takepill/shared';
+import { app, officialProxyEndpoints } from '../src/server';
 import worker from '../src/worker';
 import vercelHealth from '../api/health';
 import vercelLabel from '../api/knowledge/openfda/label';
@@ -295,5 +296,23 @@ describe('stateless multi-provider model proxy', () => {
     await proxyRequest({ headers: { Authorization: 'Bearer super-secret-key' } });
     await proxyRequest({ target: 'https://evil.example/v1/chat/completions' });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 with CORS headers on malformed percent-encoded target paths', async () => {
+    const response = await app.request('http://localhost/api/proxy', {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost',
+        'Content-Type': 'application/json',
+        'x-takepill-target': 'https://api.openai.com/v1/%E0%A4%A',
+      },
+      body: JSON.stringify(requestBody),
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost');
+  });
+
+  it('keeps officialProxyEndpoints hosts in parity with @takepill/shared OFFICIAL_PROXY_HOSTS', () => {
+    expect([...officialProxyEndpoints.keys()].sort()).toEqual([...OFFICIAL_PROXY_HOSTS].sort());
   });
 });

@@ -30,7 +30,7 @@ const profileChoices = {
   sex: ['性别', { FEMALE: '女性', MALE: '男性', INTERSEX: '间性', UNKNOWN: '不清楚' }],
   pregnancy: ['孕期', profileStatuses], breastfeeding: ['哺乳期', profileStatuses],
   liverFunction: ['肝功能', organStatuses], kidneyFunction: ['肾功能', organStatuses],
-} as const satisfies { [K in keyof Omit<FamilyProfile, 'id' | 'displayName' | 'allergies' | 'chronicConditions'>]: readonly [string, Record<FamilyProfile[K], string>] };
+} as const satisfies { [K in keyof Omit<FamilyProfile, 'id' | 'displayName' | 'allergies' | 'chronicConditions' | 'emergencyContacts'>]: readonly [string, Record<FamilyProfile[K], string>] };
 const profileFields = Object.keys(profileChoices) as Array<keyof typeof profileChoices>;
 const historyFields = [['allergies', '过敏史'], ['chronicConditions', '慢性病']] as const;
 const historyStatuses = { REPORTED: '有记录', NONE_REPORTED: '未报告', UNKNOWN: '不清楚' };

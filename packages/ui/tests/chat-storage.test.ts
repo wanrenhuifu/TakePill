@@ -1,4 +1,7 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useChatHistory } from '../src/state/useChatHistory';
 import type { AnalysisResult, FamilyProfile, FsmState } from '@takepill/shared';
 import { GUEST_CHAT_OWNER, type ChatMessageRecord } from '../src/storage/db';
 import { clearAllLocalData, exportLocalBackup, listProfiles, removeProfile, repository, restoreLocalBackup, saveProfile } from '../src/storage/repository';
@@ -265,5 +268,49 @@ describe('local chat storage', () => {
 
     await clearAllLocalData({ includeSettings: true });
     expect(await repository.config.read('byok')).toBeUndefined();
+  });
+
+  it('rolls back merge restore when a cabinet item id belongs to another member', async () => {
+    await saveProfile(first);
+    await saveProfile(second);
+    const existingItem = {
+      id: 'shared-item-id',
+      profileId: first.id,
+      productName: '成员一原有药品',
+      chineseGenericName: null,
+      category: 'MEDICATION' as const,
+      frequency: { kind: 'UNKNOWN' as const },
+      contraindicationExcerpts: [],
+      ingredients: [{ labelName: 'acetaminophen', inn: 'acetaminophen', rxcui: null, dosePerIntake: null }],
+      confirmation: { cardId: 'c1', confirmedBy: 'USER' as const, confirmedAt: early },
+    };
+    await repository.cabinet.save(existingItem);
+
+    const conflictingBackup = {
+      version: 1 as const,
+      exportedAt: late,
+      profiles: [{ ...second, displayName: '不应该写入的变更' }],
+      cabinetItems: [{ ...existingItem, profileId: second.id, productName: '篡改归属药品' }],
+    };
+
+    await expect(restoreLocalBackup(conflictingBackup, 'merge')).rejects.toThrow('冲突');
+    expect((await repository.cabinet.list(first.id))[0]?.productName).toBe('成员一原有药品');
+    expect(await repository.cabinet.list(second.id)).toEqual([]);
+    expect((await listProfiles()).find((p) => p.id === second.id)?.displayName).toBe(second.displayName);
+  });
+
+  it('performs zero IndexedDB writes when useChatHistory is disabled', async () => {
+    await saveProfile(first);
+    let result: { key: { owner: string; id: string }; saved: Promise<number | undefined> } | undefined;
+    function Probe() {
+      const history = useChatHistory(first.id, false);
+      result = history.append({ role: 'user', content: '演示消息不得落盘' });
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    await result?.saved;
+    expect(result?.key.id).toBe('');
+    expect(await repository.sessions.list(first.id)).toEqual([]);
+    expect(await db().table('chatMessages').toArray()).toEqual([]);
   });
 });

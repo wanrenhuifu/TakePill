@@ -1,10 +1,16 @@
 import { create } from 'zustand';
-import { FamilyProfileSchema, type CabinetItem, type ConflictReport, type EvidencePack, type FamilyProfile, type RiskLevel } from '@takepill/shared';
+import { FamilyProfileSchema, type AnalysisResult, type CabinetItem, type ConflictReport, type EvidencePack, type FamilyProfile, type RiskLevel } from '@takepill/shared';
 import type { ChatMessageRecord } from '../storage/db';
 import { repository } from '../storage/repository';
 
 export type UiTab = 'audit' | 'quick-check' | 'chat' | 'schedule' | 'handoff' | 'settings';
-export interface UiAnalysis { report: ConflictReport; evidence: EvidencePack; warnings: readonly string[]; }
+export interface UiAnalysis {
+  report: ConflictReport;
+  evidence: EvidencePack;
+  warnings: readonly string[];
+  aiSupplementaryFindings?: AnalysisResult['aiSupplementaryFindings'];
+  effectiveOverallRisk?: RiskLevel;
+}
 export interface AppState {
   profiles: FamilyProfile[];
   cabinet: CabinetItem[];

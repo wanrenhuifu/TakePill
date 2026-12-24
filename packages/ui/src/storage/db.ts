@@ -26,12 +26,19 @@ const ChatProposalRefsBlockSchema = z.strictObject({
   type: z.literal('proposal_refs'),
   batchIds: z.array(EntityIdSchema).min(1),
 });
+const ChatHandoffSuggestionBlockSchema = z.strictObject({
+  type: z.literal('handoff_suggestion'),
+  reason: NonBlankTextSchema,
+  suggestedQuestions: z.array(NonBlankTextSchema).max(3).optional(),
+  mode: z.enum(['clinic', 'emergency']).optional(),
+});
 
 export const ChatOrchestrationBlockSchema = z.discriminatedUnion('type', [
   ChatTraceBlockSchema,
   ChatAssistantTextBlockSchema,
   ChatDeterministicResultBlockSchema,
   ChatProposalRefsBlockSchema,
+  ChatHandoffSuggestionBlockSchema,
 ]);
 export type ChatOrchestrationBlock = z.infer<typeof ChatOrchestrationBlockSchema>;
 export const ChatOrchestrationSchema = z.array(ChatOrchestrationBlockSchema).min(1).max(32);

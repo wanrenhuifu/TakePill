@@ -5,6 +5,7 @@ import { CabinetAudit } from '../src/components/CabinetAudit';
 import { ProfilesWorkspace } from '../src/components/MemberSwitcher';
 import { QuickCheck } from '../src/components/QuickCheck';
 import { SafetyChat } from '../src/components/SafetyChat';
+import { buildOrchestrationProposalBatch } from '../src/components/Shell';
 import { Settings } from '../src/components/Settings';
 import type { ChatMessageRecord } from '../src/storage/db';
 import { HandoffCard } from '../src/components/HandoffCard';
@@ -240,6 +241,73 @@ describe('SafetyChat orchestration rendering', () => {
       messages={[{ profileId: 'member-1', role: 'user', content: '旧消息', createdAt: '2026-11-24T00:00:00Z' }]} demo={false} busy={false}
       canUseImage={false} onClarify={vi.fn()} proposals={[]} heading="安全问答" summary="" hasSession />);
     expect(html).toContain('旧消息');
+  });
+
+  it('renders critical-banner alert without duplicate assistant text for archived BLOCKED orchestration messages and tolerates missing matchMedia', () => {
+    const blockedMessage: ChatMessageRecord = {
+      profileId: 'member-1',
+      role: 'assistant',
+      content: '请立即就医',
+      createdAt: '2026-11-24T00:00:00Z',
+      state: {
+        runId: 'blocked-orch',
+        profileId: 'member-1',
+        phase: 'PRE_GUARDRAIL',
+        status: 'BLOCKED',
+        risk: 'HIGH',
+        reason: 'ACUTE_SYMPTOMS',
+        guidance: '检测到急症信号，请立即拨打急救电话。',
+        warnings: [],
+      },
+      orchestration: [
+        { type: 'trace', phase: 'PRE_GUARDRAIL', status: 'BLOCKED', label: '已拦截' },
+        { type: 'assistant_text', text: '重复的普通回复正文' },
+      ],
+    };
+    const originalWindow = globalThis.window;
+    vi.stubGlobal('window', undefined);
+    try {
+      const html = renderToStaticMarkup(
+        <SafetyChat input="" setInput={vi.fn()} onSend={vi.fn()} onImage={vi.fn()} state={null}
+          messages={[blockedMessage]} demo busy={false} canUseImage={false} onClarify={vi.fn()}
+          proposals={[]} heading="安全问答" summary="" hasSession />,
+      );
+      expect(html).toContain('critical-banner');
+      expect(html).toContain('role="alert"');
+      expect(html).toContain('检测到急症信号，请立即拨打急救电话。');
+      expect(html).not.toContain('重复的普通回复正文');
+    } finally {
+      vi.stubGlobal('window', originalWindow);
+    }
+  });
+
+  it('deduplicates actions, caps counts, and trims/truncates warnings in buildOrchestrationProposalBatch', () => {
+    const mkAction = (actionId: string) => ({
+      action: {
+        type: 'upsert_profile' as const,
+        actionId,
+        selected: false,
+        mode: 'create' as const,
+        profile: { displayName: `成员-${actionId}` },
+      },
+    });
+    const proposedActions = [
+      mkAction('dup-1'),
+      mkAction('dup-1'),
+      ...Array.from({ length: 15 }, (_, i) => mkAction(`a-${i}`)),
+    ];
+    const warnings = [
+      '  ',
+      'x'.repeat(600),
+      ...Array.from({ length: 15 }, (_, i) => `  警告-${i}  `),
+    ];
+    const batch = buildOrchestrationProposalBatch('batch-cap', { proposedActions, warnings });
+    expect(batch.actions).toHaveLength(12);
+    expect(new Set(batch.actions.map((a) => a.actionId)).size).toBe(12);
+    expect(batch.actions.every((a) => a.selected === true)).toBe(true);
+    expect(batch.warnings).toHaveLength(12);
+    expect(batch.warnings[0]?.length).toBeLessThanOrEqual(500);
+    expect(batch.warnings[1]).toBe('警告-0');
   });
 });
 

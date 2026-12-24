@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ExtractionDraftSchema, type ExtractionDraft } from '@takepill/shared';
-import { MedicationEditor, validateMedicationFields } from '../src/components/MedicationEditor';
+import { formatMedicationSubmitError, MedicationEditor, validateMedicationFields } from '../src/components/MedicationEditor';
 
 const emptyFields = {
   productName: '', chineseGenericName: '', category: 'UNKNOWN', frequency: 'UNKNOWN',
@@ -98,5 +98,47 @@ describe('MedicationEditor confirmation fields', () => {
     expect(markup).toContain('value="tablet" selected');
     expect(markup).toContain('确认并检查');
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('surfaces safe Error.message details when confirmation rejects', () => {
+    expect(formatMedicationSubmitError(new Error('药箱写入冲突'))).toContain('药箱写入冲突');
+    expect(formatMedicationSubmitError('unknown')).toBe('暂时无法确认用药信息。已保留本次填写，请重试。');
+    expect(formatMedicationSubmitError(new Error('x'.repeat(200))).length).toBeLessThan(160);
+  });
+
+  it('validates optional regimen fields and omits regimen when empty', () => {
+    const fields = { ...emptyFields, productName: '阿莫西林胶囊' };
+    const withoutRegimen = validateMedicationFields(fields, undefined, {
+      intakeAmountLabel: '  ', mealTiming: '', timesOfDay: [], startDate: '', courseDays: '',
+    });
+    expect(withoutRegimen).not.toHaveProperty('regimen');
+
+    const withRegimen = validateMedicationFields(fields, undefined, {
+      intakeAmountLabel: '半粒',
+      mealTiming: 'AFTER_MEAL',
+      timesOfDay: ['20:00', '08:00', '08:00'],
+      startDate: '2026-12-25',
+      courseDays: '7',
+    });
+    expect(withRegimen).toMatchObject({
+      regimen: {
+        intakeAmountLabel: '半粒',
+        mealTiming: 'AFTER_MEAL',
+        timesOfDay: ['08:00', '20:00'],
+        startDate: '2026-12-25',
+        courseDays: 7,
+      },
+    });
+
+    const invalid = validateMedicationFields(fields, undefined, {
+      intakeAmountLabel: '', mealTiming: '', timesOfDay: ['25:00'], startDate: 'bad', courseDays: '0',
+    });
+    expect(invalid).toMatchObject({
+      errors: {
+        timesOfDay: expect.any(String),
+        startDate: expect.any(String),
+        courseDays: expect.any(String),
+      },
+    });
   });
 });

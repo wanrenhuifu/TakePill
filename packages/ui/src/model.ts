@@ -22,11 +22,11 @@ import {
   createCompositeSourceEvidenceAdapter,
   createMcpSourceEvidenceAdapter,
   createPublicSourceEvidenceAdapter,
+  probeMcpEndpoint,
   type BoundedOrchestrationOptions,
   type BoundedOrchestrationResult,
 } from '@takepill/core/browser';
 import type { ConnectionTestResult, TestProviderConnectionOptions } from '@takepill/core/factory';
-import { z } from 'zod';
 import { BrowserHttpAdapter } from './adapters/browser';
 import { repository } from './storage/repository';
 
@@ -54,6 +54,12 @@ function directEndpoint(value: string): URL {
   const url = new URL(value);
   const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   const appOrigin = typeof location === 'undefined' ? undefined : location.origin;
+  let decodedPath = url.pathname;
+  try {
+    decodedPath = decodeURIComponent(url.pathname);
+  } catch {
+    throw new Error('请使用受信任的外部 HTTPS 或本机模型地址，不要使用本站或代理地址');
+  }
   if (
     (url.protocol !== 'https:' && !(isLoopback && url.protocol === 'http:')) ||
     url.origin === appOrigin ||
@@ -61,7 +67,7 @@ function directEndpoint(value: string): URL {
     url.password ||
     url.search ||
     url.hash ||
-    /(?:^|\/)api\/proxy(?:\/|$)/i.test(decodeURIComponent(url.pathname))
+    /(?:^|\/)api\/proxy(?:\/|$)/i.test(decodedPath)
   ) {
     throw new Error('请使用受信任的外部 HTTPS 或本机模型地址，不要使用本站或代理地址');
   }
@@ -163,7 +169,7 @@ function validSlot(settings: ModelSettings, capability: 'text' | 'vision') {
 }
 
 function visionCapabilityReason(): string {
-  return '尚未配置识图模型，请在「模型与 MCP 设置」中填写支持图片输入的模型，也可先手动输入。';
+  return '尚未配置识图模型：请在「模型与 MCP 设置」中填写支持多模态的主模型（默认自动用于识图），也可先手动输入。';
 }
 
 // No request is started until a Shell action explicitly authorized by the user calls one of these methods.
@@ -252,25 +258,5 @@ export function createBrowserModel(config: ModelSettings, options?: ModelRuntime
 // A protocol initialization probe, not an evidence request or a call carrying member/model data.
 export async function testMcpConnection(endpoint: string): Promise<void> {
   const url = directEndpoint(endpoint.trim());
-  const response = await fetch(url.href, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'TakePill', version: '1' } },
-    }),
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
-    if (response.body) await response.body.cancel();
-    throw new Error('未收到可验证的 MCP JSON 初始化响应');
-  }
-  const result = z.object({ jsonrpc: z.literal('2.0'), id: z.literal(1), result: z.object({ protocolVersion: z.string() }) });
-  if (!result.safeParse(await response.json()).success) throw new Error('MCP 初始化响应不符合协议');
+  await probeMcpEndpoint(url.href, { timeoutMs: 5000 });
 }

@@ -3,7 +3,7 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-24",
   "assets": {
-    "directory": "./dist",
+    "directory": "./dist/noncommercial/current",
     "run_worker_first": ["/health", "/api", "/api/*"]
   },
   "observability": { "enabled": false }

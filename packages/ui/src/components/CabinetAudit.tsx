@@ -1,7 +1,10 @@
+import type { ReactNode } from 'react';
 import { MANDATORY_DISCLAIMER } from '@takepill/core/browser';
-import type { CabinetAuditResult, EvidencePack, RiskLevel } from '@takepill/shared';
+import type { AnalysisResult, CabinetAuditResult, EvidencePack, RiskLevel } from '@takepill/shared';
 import { riskLabel, type UiAnalysis } from '../state/useAppStore';
+import { AiSupplementaryPanel } from './AiSupplementaryPanel';
 import { RiskBadge } from './RiskBadge';
+import { UncertaintyGuidanceCard } from './UncertaintyGuidanceCard';
 
 interface CabinetAuditProps {
   analysis: UiAnalysis | CabinetAuditResult | null;
@@ -9,6 +12,7 @@ interface CabinetAuditProps {
   onDemo?: () => void;
   onDiscuss?: (text: string) => void;
   itemNames?: ReadonlyMap<string, string>;
+  cabinetSlot?: ReactNode;
 }
 
 type Finding = UiAnalysis['report']['findings'][number];
@@ -27,7 +31,7 @@ export function ReportEvidence({ evidence, disclaimers = [] }: { evidence: Evide
   }
   return <>
     {evidence.items.length > 0 ? (
-      <details className="pc-details" style={{ overflowWrap: 'anywhere' }}>
+      <details className="pc-details audit-secondary-details" style={{ overflowWrap: 'anywhere' }}>
         <summary>证据详情（{evidence.items.length} 条）</summary>
         <p className="muted">请按编号核对每项结论。未被引用的资料仅供参考。</p>
         {evidence.items.map(item => (
@@ -40,7 +44,7 @@ export function ReportEvidence({ evidence, disclaimers = [] }: { evidence: Evide
         ))}
       </details>
     ) : <p className="muted">本次结果没有可查看的证据。</p>}
-    <div className="muted">
+    <div className="audit-disclaimer">
       <strong>免责声明：未知不是安全。</strong>
       {[...notices].map(text => <p key={text}>{text}</p>)}
     </div>
@@ -67,32 +71,48 @@ function FindingCard({ finding, onDiscuss }: { finding: Finding; onDiscuss?: Cab
   );
 }
 
-export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames }: CabinetAuditProps) {
+export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames, cabinetSlot }: CabinetAuditProps) {
   if (!analysis) {
     return (
-      <section className="empty-state">
-        <span className="number-mark">01 · 本地药箱体检</span>
-        <h2>先给全家药箱做一次安全扫描</h2>
-        <p>
-          系统会在本机对当前成员的药箱做两两冲突检查和同成分日剂量累计。
-          所有计算都在浏览器内完成，风险颜色只来自确定性结果。
-        </p>
-        <ol className="start-steps">
-          <li className="start-step"><b>STEP 01</b><span>在左侧选择成员，或进入成员档案管理建档</span></li>
-          <li className="start-step"><b>STEP 02</b><span>核对药品成分、单次剂量和每日频次</span></li>
-          <li className="start-step"><b>STEP 03</b><span>查看红、黄、绿、灰四级风险与证据</span></li>
-        </ol>
-        <div className="empty-actions">
-          <button type="button" className="button button-primary" onClick={onAdd}>开始一次检查</button>
-          {onDemo && <button type="button" className="button button-secondary" onClick={onDemo}>先看免 Key Demo</button>}
-        </div>
-      </section>
+      <>
+        <section className="empty-state">
+          <span className="number-mark">01 · 本地药箱体检</span>
+          <h2>先给全家药箱做一次安全扫描</h2>
+          <p>
+            系统会在本机对当前成员的药箱做两两冲突检查和同成分日剂量累计。
+            所有计算都在浏览器内完成，风险颜色只来自确定性结果。
+          </p>
+          <ol className="start-steps">
+            <li className="start-step"><b>STEP 01</b><span>在左侧选择成员，或进入成员档案管理建档</span></li>
+            <li className="start-step"><b>STEP 02</b><span>核对药品成分、单次剂量和每日频次</span></li>
+            <li className="start-step"><b>STEP 03</b><span>查看红、黄、绿、灰四级风险与证据</span></li>
+          </ol>
+          <div className="empty-actions">
+            <button type="button" className="button button-primary" onClick={onAdd}>开始一次检查</button>
+            {onDemo && <button type="button" className="button button-secondary" onClick={onDemo}>先看免 Key Demo</button>}
+          </div>
+        </section>
+        {cabinetSlot}
+      </>
     );
   }
 
   const { report, evidence, warnings } = analysis;
   const riskMatrix = 'riskMatrix' in analysis ? analysis.riskMatrix : [];
   const versions = 'versions' in analysis ? analysis.versions : report.versions;
+  const effectiveRisk = 'effectiveOverallRisk' in analysis && analysis.effectiveOverallRisk
+    ? analysis.effectiveOverallRisk
+    : report.overallRisk;
+  const analysisResult: AnalysisResult = {
+    report,
+    evidence,
+    ...('aiSupplementaryFindings' in analysis && analysis.aiSupplementaryFindings !== undefined
+      ? { aiSupplementaryFindings: analysis.aiSupplementaryFindings }
+      : {}),
+    ...('effectiveOverallRisk' in analysis && analysis.effectiveOverallRisk !== undefined
+      ? { effectiveOverallRisk: analysis.effectiveOverallRisk }
+      : {}),
+  };
   const pairsByRisk = new Map<RiskLevel, Finding[]>();
   const otherFindings: Finding[] = [];
   for (const finding of report.findings) {
@@ -107,19 +127,19 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames }: 
   const calculatedAt = new Date(report.calculatedAt).toLocaleString('zh-CN', { hour12: false });
 
   return (
-    <section className="stack">
+    <section className="stack audit-workspace">
       <section className="audit-overview" aria-label="药箱体检总览">
         <div className="audit-overview-head">
           <div>
-            <p className="kicker">
-              本地确定性检查 · {calculatedAt}
-              {versions ? ` · 规则 ${versions.ruleVersion} · 药库 ${versions.databaseVersion}` : ''}
-            </p>
             <h2>当前成员药箱风险总览</h2>
+            <p className="audit-meta">
+              {calculatedAt}
+              {versions ? ` · 规则 ${versions.ruleVersion} · 药库 ${versions.databaseVersion}` : ''}
+              {effectiveRisk !== report.overallRisk ? ` · 引擎保底：${riskLabel[report.overallRisk]}` : ''}
+            </p>
           </div>
-          <RiskBadge level={report.overallRisk} />
+          <RiskBadge level={effectiveRisk} />
         </div>
-        <p>风险颜色、日剂量和证据均由本地引擎计算，不由对话文本决定。</p>
         <dl className="audit-stats">
           <div><dt>发现项</dt><dd>{report.findings.length}</dd></div>
           <div><dt>日剂量组</dt><dd>{report.dailyDoses.length}</dd></div>
@@ -127,8 +147,69 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames }: 
         </dl>
       </section>
 
+      {cabinetSlot}
+
+      {pairsByRisk.size > 0 && (
+        <section className="audit-section">
+          <div className="panel-heading">
+            <h3>两两组合结果</h3>
+            <span className="muted">按风险等级分组</span>
+          </div>
+          {riskOrder.map((level) => {
+            const pairs = pairsByRisk.get(level);
+            if (!pairs) return null;
+            return (
+              <section key={level} className="finding-list">
+                <h4>{riskLabel[level]}（{pairs.length}）</h4>
+                {pairs.map((finding) => <FindingCard key={finding.id} finding={finding} onDiscuss={onDiscuss} />)}
+              </section>
+            );
+          })}
+        </section>
+      )}
+
+      {otherFindings.length > 0 && (
+        <section className="audit-section">
+          <div className="panel-heading"><h3>覆盖缺口与其他发现</h3></div>
+          <div className="finding-list">
+            {otherFindings.map((finding) => <FindingCard key={finding.id} finding={finding} onDiscuss={onDiscuss} />)}
+          </div>
+        </section>
+      )}
+
+      {report.dailyDoses.length > 0 && (
+        <section className="audit-section">
+          <div className="panel-heading"><h3>同成分每日累计</h3></div>
+          {report.dailyDoses.map((dose) => {
+            const percent = dose.status !== 'UNKNOWN' && dose.total.unit === dose.limit.unit
+              ? Math.min(100, (dose.total.amount / dose.limit.amount) * 100)
+              : null;
+            return (
+              <div className="dose-row" key={dose.ingredient}>
+                <div className="dose-label">
+                  <strong>{dose.ingredient}</strong>
+                  <span>{dose.status === 'ABOVE_LIMIT' ? '超过上限' : dose.status === 'UNKNOWN' ? '资料不足' : '在参考范围内'}</span>
+                </div>
+                <div className="dose-track" aria-hidden="true">
+                  <span className={`dose-fill dose-${dose.status.toLowerCase()}`} style={{ width: percent === null ? '100%' : `${percent}%` }} />
+                </div>
+                <small>
+                  {dose.total
+                    ? `${dose.total.amount} ${dose.total.unit} / ${dose.limit?.amount ?? '—'} ${dose.limit?.unit ?? ''}`
+                    : dose.status === 'UNKNOWN' ? dose.reason : '剂量结果不可用'}
+                  {' '}{dose.evidenceIds.map(id => `[${id}]`).join(' ')}
+                </small>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      <AiSupplementaryPanel analysis={analysisResult} />
+      <UncertaintyGuidanceCard analysis={analysisResult} collapsible />
+
       {riskMatrix.length > 0 && (
-        <details className="pc-details audit-section">
+        <details className="pc-details audit-secondary-details">
           <summary>配对风险矩阵（共 {riskMatrix.length} 组配对）</summary>
           <ul className="matrix-list">
             {riskMatrix.map((cell) => {
@@ -145,68 +226,15 @@ export function CabinetAudit({ analysis, onAdd, onDemo, onDiscuss, itemNames }: 
         </details>
       )}
 
-      <section className="audit-section">
-        <div className="panel-heading">
-          <div><h3>两两组合结果</h3><p>只展示报告中的配对，未列出的组合不代表无冲突。</p></div>
-          <span className="muted">按风险等级分组</span>
-        </div>
-        {pairsByRisk.size === 0 && <p className="muted">本次报告没有两两组合结果。</p>}
-        {riskOrder.map((level) => {
-          const pairs = pairsByRisk.get(level);
-          if (!pairs) return null;
-          return (
-            <section key={level} className="finding-list">
-              <h4>{riskLabel[level]}（{pairs.length}）</h4>
-              {pairs.map((finding) => <FindingCard key={finding.id} finding={finding} onDiscuss={onDiscuss} />)}
-            </section>
-          );
-        })}
-      </section>
-
-      {otherFindings.length > 0 && (
-        <section className="audit-section">
-          <div className="panel-heading"><h3>覆盖缺口与其他发现</h3></div>
-          <div className="finding-list">
-            {otherFindings.map((finding) => <FindingCard key={finding.id} finding={finding} onDiscuss={onDiscuss} />)}
-          </div>
-        </section>
-      )}
-
-      <section className="audit-section">
-        <div className="panel-heading">
-          <div><h3>同成分每日累计</h3><p>未配置上限的成分显示为灰条。</p></div>
-        </div>
-        {report.dailyDoses.length === 0 && <p className="muted">当前药箱还没有可累计的成分剂量。</p>}
-        {report.dailyDoses.map((dose) => {
-          const percent = dose.status !== 'UNKNOWN' && dose.total.unit === dose.limit.unit
-            ? Math.min(100, (dose.total.amount / dose.limit.amount) * 100)
-            : null;
-          return (
-            <div className="dose-row" key={dose.ingredient}>
-              <div className="dose-label">
-                <strong>{dose.ingredient}</strong>
-                <span>{dose.status === 'ABOVE_LIMIT' ? '超过上限' : dose.status === 'UNKNOWN' ? '资料不足' : '在参考范围内'}</span>
-              </div>
-              <div className="dose-track" aria-hidden="true">
-                <span className={`dose-fill dose-${dose.status.toLowerCase()}`} style={{ width: percent === null ? '100%' : `${percent}%` }} />
-              </div>
-              <small>
-                {dose.total
-                  ? `${dose.total.amount} ${dose.total.unit} / ${dose.limit?.amount ?? '—'} ${dose.limit?.unit ?? ''}`
-                  : dose.status === 'UNKNOWN' ? dose.reason : '剂量结果不可用'}
-                {' '}{dose.evidenceIds.map(id => `[${id}]`).join(' ')}
-              </small>
-            </div>
-          );
-        })}
-      </section>
-
       {warnings.length > 0 && (
-        <div className="warning-card" role="status">
-          <strong>需要留意</strong>
-          {warnings.map((warning, index) => <p key={index}>{warning}</p>)}
-        </div>
+        <details className="pc-details audit-secondary-details">
+          <summary>检查范围与补充提示（{warnings.length} 条）</summary>
+          <ul className="audit-warning-list">
+            {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+          </ul>
+        </details>
       )}
+
       <ReportEvidence evidence={evidence} />
     </section>
   );
