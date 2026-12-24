@@ -29,12 +29,13 @@ export async function prepareMobileAssets(
     throw new Error('请先将未压缩 .db 移出 apps/mobile/public/assets 目录，再重试');
   }
 
-  const targetGz = resolve(targetAssetsDir, 'takepill.db.gz');
+  await rm(resolve(targetAssetsDir, 'takepill.db.gz'), { force: true });
+  const targetGz = resolve(targetAssetsDir, 'takepill.db.gz.bin');
   const alreadyValid = await verifyWebCopy(targetGz, gz, false);
   if (!alreadyValid) {
     const stage = await mkdtemp(resolve(targetAssetsDir, '.takepill-'));
     try {
-      const stagedGz = resolve(stage, 'takepill.db.gz');
+      const stagedGz = resolve(stage, 'takepill.db.gz.bin');
       await writeFile(stagedGz, gz);
       await verifyWebCopy(stagedGz, gz, true);
       await rm(targetGz, { force: true });
@@ -50,7 +51,7 @@ export async function prepareMobileAssets(
   await copyFile(jsSource, resolve(targetAssetsDir, 'sql-wasm.js'));
   await copyFile(kitSvgSource, resolve(dirname(targetAssetsDir), 'medicine-kit.svg'));
 
-  console.log(`Prepared mobile assets: takepill.db.gz (${gz.length} bytes), manifest, sql-wasm`);
+  console.log(`Prepared mobile assets: takepill.db.gz.bin (${gz.length} bytes), manifest, sql-wasm`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

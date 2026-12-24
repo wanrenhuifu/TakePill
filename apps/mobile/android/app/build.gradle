@@ -22,6 +22,10 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    androidResources {
+        // 避免对已 gzip 压缩的 .bin 药库重复压缩，减少 APK 体积与读取开销
+        noCompress += ['bin']
+    }
     buildTypes {
         release {
             minifyEnabled true

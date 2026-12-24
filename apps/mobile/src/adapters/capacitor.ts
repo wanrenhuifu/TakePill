@@ -117,7 +117,8 @@ export class CapacitorDrugDbStorageAdapter implements StorageAdapter {
   private readonly fetchFn: typeof globalThis.fetch;
 
   public constructor(
-    private readonly dbUrl = './assets/takepill.db.gz',
+    // 使用 .gz.bin 后缀避免 Android AAPT2 在打包 APK assets 时自动解压并剥离 .gz 扩展名
+    private readonly dbUrl = './assets/takepill.db.gz.bin',
     private readonly manifestUrl = './assets/takepill.manifest.json',
     fetchFn: typeof globalThis.fetch = boundGlobalFetch,
   ) {

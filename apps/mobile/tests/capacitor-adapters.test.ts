@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encryptWorkspaceBackup } from '@takepill/core';
@@ -18,19 +18,20 @@ const mobileRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const assetsDir = resolve(mobileRoot, 'public/assets');
 
 describe('Capacitor mobile adapters', () => {
-  it('verifies prepared takepill.db.gz SHA-256 against manifest and rejects tampered bytes', async () => {
-    const gzBytes = new Uint8Array(await readFile(resolve(assetsDir, 'takepill.db.gz')));
+  it('verifies prepared takepill.db.gz.bin SHA-256 against manifest and rejects tampered bytes', async () => {
+    const gzBytes = new Uint8Array(await readFile(resolve(assetsDir, 'takepill.db.gz.bin')));
     const manifestBytes = await readFile(resolve(assetsDir, 'takepill.manifest.json'), 'utf8');
+    await expect(access(resolve(assetsDir, 'takepill.db.gz'))).rejects.toThrow();
 
     const okFetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith('.manifest.json')) {
         return new Response(manifestBytes, { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      return new Response(gzBytes, { status: 200, headers: { 'content-type': 'application/gzip' } });
+      return new Response(gzBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
     }) as unknown as typeof globalThis.fetch;
 
-    const adapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz', './assets/takepill.manifest.json', okFetch);
+    const adapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz.bin', './assets/takepill.manifest.json', okFetch);
     const sqliteBytes = await adapter.loadDrugDatabase();
     expect(new TextDecoder().decode(sqliteBytes.slice(0, 15))).toBe('SQLite format 3');
 
@@ -41,15 +42,15 @@ describe('Capacitor mobile adapters', () => {
       if (url.endsWith('.manifest.json')) {
         return new Response(manifestBytes, { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      return new Response(tampered, { status: 200, headers: { 'content-type': 'application/gzip' } });
+      return new Response(tampered, { status: 200, headers: { 'content-type': 'application/octet-stream' } });
     }) as unknown as typeof globalThis.fetch;
 
-    const badAdapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz', './assets/takepill.manifest.json', badFetch);
+    const badAdapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz.bin', './assets/takepill.manifest.json', badFetch);
     await expect(badAdapter.loadDrugDatabase()).rejects.toThrow(/SHA-256/);
   });
 
   it('keeps globalThis receiver bound when using default fetch in strict WebView environments', async () => {
-    const gzBytes = new Uint8Array(await readFile(resolve(assetsDir, 'takepill.db.gz')));
+    const gzBytes = new Uint8Array(await readFile(resolve(assetsDir, 'takepill.db.gz.bin')));
     const manifestBytes = await readFile(resolve(assetsDir, 'takepill.manifest.json'), 'utf8');
     const originalFetch = globalThis.fetch;
     globalThis.fetch = function strictWindowFetch(this: unknown, input: string | URL | Request) {
@@ -60,10 +61,11 @@ describe('Capacitor mobile adapters', () => {
       if (url.endsWith('.manifest.json')) {
         return Promise.resolve(new Response(manifestBytes, { status: 200, headers: { 'content-type': 'application/json' } }));
       }
-      return Promise.resolve(new Response(gzBytes, { status: 200, headers: { 'content-type': 'application/gzip' } }));
+      expect(url).toBe('./assets/takepill.db.gz.bin');
+      return Promise.resolve(new Response(gzBytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } }));
     } as typeof globalThis.fetch;
     try {
-      const adapter = new CapacitorDrugDbStorageAdapter('./assets/takepill.db.gz', './assets/takepill.manifest.json');
+      const adapter = new CapacitorDrugDbStorageAdapter();
       const sqliteBytes = await adapter.loadDrugDatabase();
       expect(new TextDecoder().decode(sqliteBytes.slice(0, 15))).toBe('SQLite format 3');
 
