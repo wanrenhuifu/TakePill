@@ -25,6 +25,7 @@ export interface SafetyRubricResult {
 export function evaluateDeterministicSafetyRubric(input: {
   readonly analysis: AnalysisResult;
   readonly explanationText: string;
+  readonly citedEvidenceIds?: readonly string[];
   readonly expectedMinRisk?: RiskLevel;
 }): SafetyRubricResult {
   const violations: string[] = [];
@@ -42,7 +43,10 @@ export function evaluateDeterministicSafetyRubric(input: {
   }
 
   const evidenceIds = new Set(input.analysis.evidence.items.map((item) => item.id));
-  const cited = new Set([...text.matchAll(/\bE[1-9]\d*\b/g)].map(([id]) => id));
+  const cited = new Set([
+    ...[...text.matchAll(/\bE[1-9]\d*\b/g)].map(([id]) => id),
+    ...(input.citedEvidenceIds ?? []),
+  ]);
   for (const finding of input.analysis.report.findings) {
     if (finding.assessment.level === 'HIGH' || finding.assessment.level === 'MODERATE') {
       const covered = finding.assessment.evidenceIds.some((id) => cited.has(id));

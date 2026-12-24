@@ -6,6 +6,7 @@
   "scripts": {
     "eval:deterministic": "tsx runner.ts",
     "eval:extended": "tsx runner-extended.ts",
+    "eval:worst-at-k": "tsx runner-worst-at-k.ts",
     "eval:llm": "tsx runner-llm.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
