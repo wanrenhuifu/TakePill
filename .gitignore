@@ -6,12 +6,14 @@ coverage/
 *.log
 packages/core/assets/*.db
 packages/core/assets/*.db.gz
+packages/core/assets/takepill.local.manifest.json
 !/packages/core/assets/takepill.db.gz
 !packages/core/assets/.gitkeep
 apps/web-edge/public/assets/
 # Local data sources and Cloudflare Pages simulator state.
 /fixtures/ddinter/*.csv
 /fixtures/idisk/*.csv
+/data/chinese-medical-kg/
 .wrangler/
 .env
 .env.*

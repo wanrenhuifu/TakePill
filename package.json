@@ -1,10 +1,14 @@
 {
   "name": "takepill",
   "private": true,
+  "license": "Apache-2.0",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
     "build:engine": "pnpm --filter @takepill/mcp-server build",
     "check:workshop": "node scripts/check-workshop.mjs",
+    "db:add-idisk": "node scripts/setup-idisk.mjs",
+    "db:remove-idisk": "node scripts/setup-idisk.mjs --remove",
+    "db:build:public": "pnpm --filter @takepill/build-db run build:public",
     "desktop:dev": "pnpm --filter @takepill/desktop dev",
     "desktop:build": "pnpm --filter @takepill/desktop build",
     "desktop:pack:win": "pnpm --filter @takepill/desktop pack:win",

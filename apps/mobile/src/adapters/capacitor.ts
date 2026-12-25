@@ -456,6 +456,7 @@ export function createCapacitorSafetyPrefsStore(deps: CapacitorAdapterDeps = {})
 export function createMobileHostOptions(deps: CapacitorAdapterDeps = {}): ShellHostOptions {
   return {
     httpAdapter: new CapacitorHttpAdapter(deps),
+    mediaCapture: new CapacitorMediaAdapter(deps),
     settingsStore: createCapacitorSettingsStore(deps),
     safetyPrefsStore: createCapacitorSafetyPrefsStore(deps),
     emergencyAdapter: new CapacitorEmergencyActionAdapter(deps),

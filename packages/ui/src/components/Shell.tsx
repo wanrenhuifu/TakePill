@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, BriefcaseMedical, ChevronRight, CircleHelp, FileText, ImagePlus, Layers, Leaf, LockKeyhole, LogOut, PlusCircle, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
-import { exceedsAuditBudget, analyzeCabinet, analyzeCabinetAudit, analyzeQuickCheck, buildQuickCheckAddProposal, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isConsultationWrapUp, isManagementIntent, wantsHandoffCard, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
-import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, DEFAULT_SAFETY_PREFERENCES, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type EmergencyActionAdapter, type ExtractionDraft, type FamilyProfile, type FsmState, type HttpAdapter, type MedicationRegimen, type ModelEvalManifest, type SafetyPreferences } from '@takepill/shared';
+import { exceedsAuditBudget, analyzeCabinet, analyzeCabinetAudit, analyzeQuickCheck, buildQuickCheckAddProposal, createConfirmationCard, findOfflineDrugMentions, generateIcsSchedule, inspectPreGuardrail, isConsultationWrapUp, isManagementIntent, lookupCompoundFormulaHint, wantsHandoffCard, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
+import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, DEFAULT_SAFETY_PREFERENCES, type ActionProposalBatch, type BoxExtractionDraft, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type EmergencyActionAdapter, type ExtractionDraft, type FamilyProfile, type FsmState, type HttpAdapter, type MediaAdapter, type MedicationRegimen, type ModelEvalManifest, type SafetyPreferences } from '@takepill/shared';
 import { compressMedicationImage } from '../adapters/browser';
 import { publicSupplementExample, demoScenarios, asConfirmed, DEMO_PROFILE, type DemoScenario } from '../demo/scenarios';
 import { createBrowserModel, readModelSettings, type ModelSettings, type ModelSettingsStore } from '../model';
@@ -16,6 +16,7 @@ import { cancelProposal, executeProposal, recheckSchedules, listProposals, saveP
 import { RiskBadge } from './RiskBadge';
 import { MemberSwitcher } from './MemberSwitcher';
 import { SafetyChat, type HandoffOpenOptions } from './SafetyChat';
+import { InlineCheckCard } from './InlineCheckCard';
 import type { HandoffDocument } from './handoffExport';
 import { Modal } from './Modal';
 
@@ -45,10 +46,34 @@ const realPromptChips = [
 const viewTitles: Record<View, string> = { chat: '安全问答', audit: '家庭药箱', profiles: '成员档案管理' };
 type Entry = 'cabinet' | 'chat';
 type Editor = { id: string; draft: ExtractionDraft; member: string; machine: MedicationSafetyMachine; entry: Entry; editing?: CabinetItem; demo: boolean; source: 'MANUAL' | 'IMAGE'; resume?: boolean };
+type InlineCheck = {
+  id: string;
+  drafts: BoxExtractionDraft[];
+  notes: string[];
+  member: string;
+  machine: MedicationSafetyMachine;
+  demo: boolean;
+  source: 'MANUAL' | 'IMAGE';
+  userQuestion: string;
+  useCabinet: boolean;
+};
 type ChatCandidate = { runId: string; item: CabinetItem; medication: ConfirmedMedication; cabinet: readonly CabinetItem[]; added: boolean };
+const GUEST_PROFILE: FamilyProfile = {
+  id: GUEST_CHAT_OWNER,
+  displayName: '未建档访客',
+  ageGroup: 'UNKNOWN',
+  sex: 'UNKNOWN',
+  pregnancy: 'UNKNOWN',
+  breastfeeding: 'UNKNOWN',
+  allergies: { status: 'UNKNOWN' },
+  chronicConditions: { status: 'UNKNOWN' },
+  liverFunction: 'UNKNOWN',
+  kidneyFunction: 'UNKNOWN',
+};
 const emptyDraft = (productName: string | null = null): ExtractionDraft => ({ productName, chineseGenericName: null, category: 'UNKNOWN', ingredients: [], frequency: { kind: 'UNKNOWN' }, contraindicationExcerpts: [] });
 const draftOf = ({ productName, chineseGenericName, category, frequency, ingredients, contraindicationExcerpts }: ConfirmedMedication): ExtractionDraft =>
   ({ productName, chineseGenericName, category, frequency, ingredients, contraindicationExcerpts });
+const stripExpiry = ({ expiryDate: _ignored, ...rest }: BoxExtractionDraft): ExtractionDraft => rest;
 function downloadSchedule(schedules: readonly CalendarSchedule[], batchId: string, executedAt?: string) {
   const url = URL.createObjectURL(new Blob([generateIcsSchedule(schedules, batchId, executedAt ? new Date(executedAt) : undefined)], { type: 'text/calendar;charset=utf-8' }));
   const link = document.createElement('a');
@@ -66,6 +91,7 @@ const newId = () => crypto.randomUUID();
 
 export interface ShellHostOptions {
   readonly httpAdapter?: HttpAdapter;
+  readonly mediaCapture?: MediaAdapter;
   readonly settingsStore?: ModelSettingsStore;
   readonly safetyPrefsStore?: SafetyPreferencesStore;
   readonly emergencyAdapter?: EmergencyActionAdapter;
@@ -127,6 +153,9 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const [sampleItems, setSampleItems] = useState<CabinetItem[]>([]);
   const [demoAudit, setDemoAudit] = useState(false);
   const [editor, setEditor] = useState<Editor>();
+  const [inlineCheck, setInlineCheck] = useState<InlineCheck>();
+  const [streamingText, setStreamingText] = useState('');
+  const streamAbort = useRef<AbortController | null>(null);
   const [chatCandidate, setChatCandidate] = useState<ChatCandidate>();
   const [handoffContext, setHandoffContext] = useState<HandoffOpenOptions>({});
   const [demoHandoffOffer, setDemoHandoffOffer] = useState<{ mode: 'clinic' | 'emergency'; reason: string } | null>(null);
@@ -186,8 +215,9 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     return () => { current = false; };
   }, [demoMode, host?.settingsStore, host?.safetyPrefsStore]);
   function invalidate() {
+    streamAbort.current?.abort(); streamAbort.current = null;
     token.current += 1; chatRun.current = null; followup.current = null;
-    history.select(); setDemoPrompt(''); setDemoBatchId(null); setDemoHandoffOffer(null); setAlerts([]); setEditor(undefined); setChatCandidate(undefined); setState(null); setBusy(false); setError(''); setChatPrefill({ token: ++prefillSeq.current, text: '' });
+    history.select(); setDemoPrompt(''); setDemoBatchId(null); setDemoHandoffOffer(null); setAlerts([]); setEditor(undefined); setInlineCheck(undefined); setStreamingText(''); setChatCandidate(undefined); setState(null); setBusy(false); setError(''); setChatPrefill({ token: ++prefillSeq.current, text: '' });
     setProposalError(''); setProposalNotice('');
   }
   useEffect(() => {
@@ -288,32 +318,163 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     setHandoffContext(options);
     setOverlay('handoff');
   }
+  function buildCabinetSummaryText(): string {
+    if (!cabinet.length) return '当前药箱暂无在服药品。';
+    return cabinet.filter(item => item.status !== 'STOPPED').slice(0, 30).map(item => {
+      const name = item.productName ?? item.chineseGenericName ?? item.ingredients[0]?.labelName ?? '未命名';
+      const ings = item.ingredients.map(i => `${i.labelName ?? i.inn ?? ''}${i.dosePerIntake ? ` ${i.dosePerIntake.amount}${i.dosePerIntake.unit}` : ''}`).filter(Boolean).join('、');
+      const exp = item.expiryDate ? `，有效期至 ${item.expiryDate}` : '';
+      return `- ${name}（成分：${ings || '未知'}，频次：${item.frequency.kind === 'DAILY' ? `每日${item.frequency.dosesPerDay}次` : item.frequency.kind === 'AS_NEEDED' ? '按需' : '未知'}${exp}）`;
+    }).join('\n');
+  }
+  function openInlineCheckCard(machine: MedicationSafetyMachine, member: string, demo: boolean, drafts: BoxExtractionDraft[], source: 'MANUAL' | 'IMAGE', userQuestion: string, notes: string[] = [], useCabinet = true) {
+    const first = drafts[0] ? stripExpiry(drafts[0]) : emptyDraft();
+    const card = createConfirmationCard(newId(), source, first);
+    machine.awaitConfirmation(card);
+    setEditor(undefined);
+    setInlineCheck({ id: card.id, drafts, notes, member, machine, demo, source, userQuestion, useCabinet });
+  }
+  async function runAutoStreamExplain(machine: MedicationSafetyMachine, live: number, member: string, userQuestion: string) {
+    const stage = machine.current;
+    if (stage.phase !== 'CITED_EXPLANATION') return;
+    if (!model?.hasReasoning || demoMode) {
+      recordResult(machine.complete());
+      return;
+    }
+    streamAbort.current?.abort();
+    const controller = new AbortController();
+    streamAbort.current = controller;
+    setStreamingText('');
+    setBusy(true);
+    let accumulated = '';
+    try {
+      for await (const chunk of model.streamExplain(stage.analysis, {
+        personaMode: safetyPrefs.personaMode,
+        userQuestion,
+        abortSignal: controller.signal,
+      })) {
+        if (live !== token.current || controller.signal.aborted) return;
+        accumulated += chunk;
+        setStreamingText(accumulated);
+      }
+      if (live !== token.current || controller.signal.aborted) return;
+      const done = machine.complete();
+      setStreamingText('');
+      recordResult(done, accumulated.trim() || undefined);
+    } catch {
+      if (live === token.current && !controller.signal.aborted && machine.current.phase === 'CITED_EXPLANATION') {
+        setStreamingText('');
+        machine.warn({ phase: 'CITED_EXPLANATION', code: 'EXTERNAL_API_FAILED', message: 'AI 白话解读暂不可用，以下为完整本地核对结果与证据编号。' });
+        recordResult(machine.complete());
+      }
+    } finally {
+      if (streamAbort.current === controller) streamAbort.current = null;
+      if (live === token.current) setBusy(false);
+    }
+  }
+  async function runStreamChat(text: string) {
+    if (!model?.hasReasoning || demoMode) return;
+    const live = ++token.current;
+    streamAbort.current?.abort();
+    const controller = new AbortController();
+    streamAbort.current = controller;
+    const prior = messages.filter((m): m is typeof m & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant').slice(-8).map(m => ({ role: m.role, content: m.content }));
+    recordUser(text);
+    setState(null);
+    setInlineCheck(undefined);
+    setStreamingText('');
+    setBusy(true);
+    let accumulated = '';
+    try {
+      for await (const chunk of model.streamChatReply(
+        [...prior, { role: 'user', content: text }],
+        {
+          personaMode: safetyPrefs.personaMode,
+          cabinetContext: buildCabinetSummaryText(),
+          abortSignal: controller.signal,
+        },
+      )) {
+        if (live !== token.current || controller.signal.aborted) return;
+        accumulated += chunk;
+        setStreamingText(accumulated);
+      }
+      if (live !== token.current || controller.signal.aborted) return;
+      setStreamingText('');
+      if (accumulated.trim()) {
+        history.append({ role: 'assistant', content: accumulated.trim() });
+      }
+    } catch {
+      if (live === token.current && !controller.signal.aborted) {
+        setStreamingText('');
+        setError('AI 回复未完成，请检查 API Key、网络或跨域（CORS）设置。');
+      }
+    } finally {
+      if (streamAbort.current === controller) streamAbort.current = null;
+      if (live === token.current) setBusy(false);
+    }
+  }
+  function buildOfflineDrafts(text: string): BoxExtractionDraft[] {
+    const mentions = findOfflineDrugMentions(text);
+    if (!mentions.length) return [];
+    return mentions.map((mention) => {
+      if (mention.compound) {
+        return {
+          productName: mention.compound.canonicalName,
+          chineseGenericName: mention.label,
+          category: 'MEDICATION',
+          frequency: { kind: 'UNKNOWN' },
+          ingredients: mention.compound.typicalIngredients.map((part) => ({
+            labelName: part.labelName,
+            inn: part.inn,
+            rxcui: null,
+            dosePerIntake: null,
+            provenance: 'MODEL_MEMORY',
+          })),
+          contraindicationExcerpts: [mention.compound.warning],
+        };
+      }
+      return {
+        productName: mention.label,
+        chineseGenericName: mention.label,
+        category: 'MEDICATION',
+        frequency: { kind: 'UNKNOWN' },
+        ingredients: mention.inn
+          ? [{ labelName: mention.label, inn: mention.inn, rxcui: null, dosePerIntake: null, provenance: 'USER_VERBAL' }]
+          : [],
+        contraindicationExcerpts: [],
+      };
+    });
+  }
   function begin(entry: Entry, text = '', editing?: CabinetItem) {
     setError('');
-    if (!profile) {
-      if (entry === 'chat') {
-        const guard = inspectPreGuardrail(newId(), GUEST_CHAT_OWNER, text);
-        if (guard.status === 'BLOCKED') { recordUser(text); setState(guard); if (!demoMode) recordResult(guard); return; }
-      }
+    const effectiveProfile = profile ?? (entry === 'chat' ? GUEST_PROFILE : undefined);
+    if (!effectiveProfile) {
       setError('请先从左侧选择成员，或在成员档案管理中建档。'); return;
     }
-    if (!demoMode && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功后再检查。'); return; }
-    const { machine, blocked } = start(entry, text, profile, cabinet.filter(item => item.id !== editing?.id), demoMode);
+    if (!demoMode && profile && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功后再检查。'); return; }
+    const activeCab = profile ? cabinet.filter(item => item.id !== editing?.id) : [];
+    const { machine, blocked } = start(entry, text, effectiveProfile, activeCab, demoMode);
     if (entry === 'chat' && text.trim()) recordUser(text);
     if (blocked) { if (entry === 'chat' && !demoMode) recordResult(machine.current); setEditor(undefined); return; }
     const linked = entry === 'chat' ? followup.current : null;
     if (entry === 'chat') followup.current = null;
-    openEditor(entry, machine, profile.id, demoMode, editing ? draftOf(asConfirmed(editing)) : linked?.profileId === profile.id ? draftOf(asConfirmed(linked)) : emptyDraft(null), 'MANUAL', editing);
+    openEditor(entry, machine, effectiveProfile.id, demoMode, editing ? draftOf(asConfirmed(editing)) : linked?.profileId === effectiveProfile.id ? draftOf(asConfirmed(linked)) : emptyDraft(null), 'MANUAL', editing);
   }
-  async function image(entry: Entry, blob: Blob, draftText = '') {
+  async function handleImages(entry: Entry, blobs: readonly Blob[], draftText = '') {
+    if (!blobs.length) return;
     setError('');
-    if (!profile) { setError('请先从左侧选择成员，或在成员档案管理中建档。'); return; }
-    if (!demoMode && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功再上传图片。'); return; }
+    const effectiveProfile = profile ?? (entry === 'chat' ? GUEST_PROFILE : undefined);
+    if (!effectiveProfile) { setError('请先从左侧选择成员，或在成员档案管理中建档。'); return; }
+    if (!demoMode && profile && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功再上传图片。'); return; }
     const text = entry === 'chat' ? draftText : '';
-    const { live, machine, blocked } = start(entry, text, profile, cabinet, demoMode);
-    if (entry === 'chat') { recordUser(text.trim() || '上传药盒图片核对'); setChatPrefill({ token: ++prefillSeq.current, text: '' }); }
+    const activeCab = profile ? cabinet : [];
+    const { live, machine, blocked } = start(entry, text, effectiveProfile, activeCab, demoMode);
+    if (entry === 'chat') {
+      recordUser(text.trim() || `上传 ${blobs.length} 张药盒图片核对`);
+      setChatPrefill({ token: ++prefillSeq.current, text: '' });
+    }
     if (blocked) { if (entry === 'chat' && !demoMode) recordResult(machine.current); return; }
-    const member = profile.id;
+    const member = effectiveProfile.id;
     if (demoMode || !model?.hasVision) {
       const reason = demoMode
         ? '演示模式下不发送图片，已切换为手动填写。'
@@ -323,21 +484,65 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       openEditor(entry, machine, member, demoMode, emptyDraft());
       return;
     }
-    if (!window.confirm('将压缩后的这张图片发送给你配置的识图服务，不发送家庭档案或聊天记录。仅在图片不含个人身份信息时继续。')) {
-      machine.warn({ phase: 'EXTRACTION_AND_CONFIRMATION', code: 'VISION_UNAVAILABLE', message: '未发送图片，已切换为手动填写。' });
-      openEditor(entry, machine, member, demoMode, emptyDraft()); return;
-    }
     machine.extracting(); setBusy(true);
     try {
-      const draft = await model.extractMedication(await compressMedicationImage(blob));
-      if (isCurrent(live, member, demoMode)) openEditor(entry, machine, member, demoMode, draft, 'IMAGE');
+      const compressed = await Promise.all(blobs.slice(0, 4).map((blob) => compressMedicationImage(blob)));
+      const batch = await model.extractMedications(compressed, text);
+      if (!isCurrent(live, member, demoMode) && member !== GUEST_CHAT_OWNER) return;
+      if (entry === 'chat') {
+        openInlineCheckCard(machine, member, demoMode, [...batch.items], 'IMAGE', text || '拍照核对药盒冲突', [...(batch.notes ?? [])], Boolean(profile));
+      } else {
+        openEditor(entry, machine, member, demoMode, batch.items[0] ? stripExpiry(batch.items[0]) : emptyDraft(), 'IMAGE');
+      }
     } catch {
-      if (isCurrent(live, member, demoMode)) {
+      if (live === token.current) {
         machine.warn({ phase: 'EXTRACTION_AND_CONFIRMATION', code: 'VISION_UNAVAILABLE', message: '图片未能识别，请手动填写药名或成分。' });
         setError('图片识别失败。请手动填写，或检查模型是否支持图片、地址是否允许浏览器访问。');
         openEditor(entry, machine, member, demoMode, emptyDraft());
       }
-    } finally { if (isCurrent(live, member, demoMode)) setBusy(false); }
+    } finally { if (live === token.current) setBusy(false); }
+  }
+  async function image(entry: Entry, blob: Blob, draftText = '') {
+    await handleImages(entry, [blob], draftText);
+  }
+  async function captureNativeImage(source: 'CAMERA' | 'GALLERY'): Promise<Blob | null> {
+    if (!host?.mediaCapture) return null;
+    const captured = await host.mediaCapture.acquireMedicationImage(source);
+    if (!captured) return null;
+    const copy = new Uint8Array(captured.bytes.byteLength);
+    copy.set(captured.bytes);
+    return new Blob([copy], { type: captured.mediaType });
+  }
+  async function confirmInlineCheck(drafts: readonly BoxExtractionDraft[]) {
+    if (!inlineCheck || !db) {
+      setError('本地药库未就绪，请稍后重试。');
+      return;
+    }
+    const { id, machine, member, demo, source, userQuestion } = inlineCheck;
+    const nowIso = new Date().toISOString();
+    const medications = drafts.map((draft) => ConfirmedMedicationSchema.parse({
+      ...stripExpiry(draft),
+      source,
+      confirmation: { cardId: id, confirmedBy: 'USER', confirmedAt: nowIso },
+    }));
+    const live = token.current;
+    setInlineCheck(undefined);
+    machine.confirmBatch(medications, { allowLimitedReview: true });
+    const stage = machine.analyze();
+    if (stage.phase !== 'CITED_EXPLANATION') return;
+    if (!demo && medications.length === 1 && profile) {
+      const firstMed = medications[0]!;
+      const item = CabinetItemSchema.parse({
+        ...firstMed,
+        status: 'ACTIVE',
+        updatedAt: nowIso,
+        profileId: member,
+        id: `${machine.current.runId}-candidate-0`,
+        ...(drafts[0]?.expiryDate !== undefined ? { expiryDate: drafts[0].expiryDate } : {}),
+      });
+      setChatCandidate({ runId: machine.current.runId, item, medication: firstMed, cabinet, added: false });
+    }
+    await runAutoStreamExplain(machine, live, member, userQuestion);
   }
   function selectDemo(scenario: DemoScenario) {
     if (proposalLock.current) return;
@@ -365,12 +570,22 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       recordResult(model?.hasReasoning ? stage : machine.complete());
     }
   }
-  async function commit(draft: ExtractionDraft, details?: { specification?: string; route?: string }, regimen?: MedicationRegimen) {
-    if (!editor || profile?.id !== editor.member) throw new Error('成员已切换，请重新开始。');
+  async function commit(draft: ExtractionDraft, details?: { specification?: string; route?: string }, regimen?: MedicationRegimen, expiryDate?: string | null) {
+    if (!editor || (profile?.id !== editor.member && !(editor.member === GUEST_CHAT_OWNER && !profile))) throw new Error('成员已切换，请重新开始。');
     const { machine, member, demo, entry, editing } = editor;
     if (!db) throw new Error('本地药库未就绪，请加载后重新开始检查。');
     const medication = ConfirmedMedicationSchema.parse({ ...draft, ...details, source: editing?.source ?? editor.source, ...(editing?.usageNote ? { usageNote: editing.usageNote } : {}), confirmation: { cardId: editor.id, confirmedBy: 'USER', confirmedAt: new Date().toISOString() } });
-    const item = CabinetItemSchema.parse({ ...medication, status: editing?.status ?? 'ACTIVE', startedAt: editing?.startedAt, stoppedAt: editing?.stoppedAt, updatedAt: medication.confirmation.confirmedAt, profileId: member, id: editing?.id ?? `${machine.current.runId}-candidate-0`, ...(regimen ? { regimen } : {}) });
+    const item = CabinetItemSchema.parse({
+      ...medication,
+      status: editing?.status ?? 'ACTIVE',
+      startedAt: editing?.startedAt,
+      stoppedAt: editing?.stoppedAt,
+      updatedAt: medication.confirmation.confirmedAt,
+      profileId: member,
+      id: editing?.id ?? `${machine.current.runId}-candidate-0`,
+      ...(expiryDate !== undefined ? { expiryDate } : editing?.expiryDate !== undefined ? { expiryDate: editing.expiryDate } : {}),
+      ...(regimen ? { regimen } : {}),
+    });
     if (entry === 'cabinet') {
       if (demo) { setSampleItems(items => [...items.filter(row => row.id !== item.id), item]); setDemoAudit(true); }
       else await store.saveCabinetItem(item);
@@ -384,30 +599,12 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     if (!editing && !(demo && sample)) {
       setChatCandidate({ runId: machine.current.runId, item, medication, cabinet, added: false });
     }
-    if (!demo && model && editor.entry === 'chat') {
-      const live = token.current;
-      const terms = [...new Set(medication.ingredients.flatMap(part => part.inn ? [part.inn] : []))];
-      const mcp = model.hasMcpEndpoint && settings ? '及自配 MCP 服务（' + new URL(settings.mcpUrl).host + '）' : '';
-      const lactation = profile.breastfeeding === 'YES';
-      if (terms.length && window.confirm('本地检查已完成。是否另外把标准成分名「' + terms.join('、') + '」发送到 RxNorm、openFDA、DailyMed、NIH DSLD、MedlinePlus' + (lactation ? '、LactMed（查询目的可能透露哺乳相关信息）' : '') + mcp + '查询资料？不发送档案或聊天。取消即仅用本地结果。')) {
-        setBusy(true);
-        try {
-          const adapter = model.createEvidenceAdapter();
-          for (const ingredient of terms) {
-            if (!isCurrent(live, member, false)) return;
-            const response = await adapter.query({ ingredient, authorized: true, includeLactation: lactation });
-            if (!isCurrent(live, member, false)) return;
-            if (response.query !== ingredient) throw new Error('外部查询不匹配');
-            machine.enrichEvidence(response);
-          }
-        } catch {
-          if (!isCurrent(live, member, false)) return;
-          machine.warn({ phase: 'DETERMINISTIC_ANALYSIS', code: 'EXTERNAL_API_FAILED', message: '部分外部资料未能核实，保留本地结果。' });
-        } finally { if (live === token.current) setBusy(false); }
-      }
-    }
     if (demo && sample) { setSampleItems(items => [...items, item]); setDemoAudit(true); }
-    finish(machine, demo);
+    if (!demo && model?.hasReasoning) {
+      await runAutoStreamExplain(machine, token.current, member, '');
+    } else {
+      finish(machine, demo);
+    }
   }
   function clarify(option: string) {
     const machine = chatRun.current;
@@ -424,24 +621,11 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   async function explain() {
     const machine = chatRun.current;
     if (!machine || !model || machine.current.phase !== 'CITED_EXPLANATION' || busy) return;
-    if (!window.confirm('只向你配置的模型服务发送本轮必要的风险结构和可用公开证据，不发送成员档案、药箱或对话原文。继续？')) return;
-    const live = token.current;
-    const member = machine.current.profileId;
-    setBusy(true);
-    try {
-      const explanation = await model.explain(machine.current.analysis);
-      if (!isCurrent(live, member, false)) return;
-      recordResult(machine.complete(explanation));
-    } catch {
-      if (live === token.current && machine.current.phase === 'CITED_EXPLANATION') {
-        machine.warn({ phase: 'CITED_EXPLANATION', code: 'EXTERNAL_API_FAILED', message: '模型解释未完成，以下仍为本地检查结果。' }); recordResult(machine.complete());
-      }
-    } finally { if (live === token.current) setBusy(false); }
+    await runAutoStreamExplain(machine, token.current, machine.current.profileId, '');
   }
   async function addChatCandidate() {
     if (!activeChatCandidate || !profile || proposalLock.current) return;
     if (demoMode) {
-      if (!window.confirm('演示模式下仅将本次核对的药品加入临时演示药箱（不写入真实家庭药箱）。继续？')) return;
       setSampleItems(items => [...items, activeChatCandidate.item]); setDemoAudit(true);
       setChatCandidate(current => current ? { ...current, added: true } : undefined);
       navigate('audit');
@@ -530,10 +714,6 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     if (!wantsRiskCheck(text) || !isManagementIntent(text)) return false;
     const guard = inspectPreGuardrail(newId(), profile.id, text);
     if (guard.status === 'BLOCKED') { recordUser(text); setState(guard); recordResult(guard); return true; }
-    if (!window.confirm('将把这条需求发送给你配置的主模型做受限分析与操作草案整理（仅本次输入与当前成员编号，不发送其他家庭成员资料，不自动写入药箱）。继续？')) {
-      setProposalNotice('已取消发送给主模型，未修改任何档案或药箱。');
-      return true;
-    }
     const live = ++token.current;
     const epoch = store.profileEpoch;
     const member = profile.id;
@@ -629,7 +809,6 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     setState(guard); setProposalError(''); setProposalNotice('');
     if (guard.status === 'BLOCKED') { if (!demo) recordResult(guard); return; }
     if (!example && (demo || !model?.hasReasoning)) { setProposalError('未配置可用的主模型；可点击下方的本地演示示例。'); return; }
-    if (!example && !window.confirm('仅把本次输入发送给你配置的主模型，可能包含你在这条消息中填写的健康信息。不发送已保存的档案、药箱或聊天历史。继续生成待确认草稿？')) return;
     if (!example && store.loading) { setProposalError('请等成员记录加载完成。'); return; }
     if (example) {
       history.select(); setDemoBatchId(batchId); setAlerts([]); setChatPrefill({ token: ++prefillSeq.current, text: '' }); navigate('chat');
@@ -829,10 +1008,10 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
             <small>拍照识别成分，自动排查重药与超量</small>
           </span>
           <ChevronRight size={18} className="quick-action-arrow" aria-hidden="true" />
-          <input type="file" accept="image/*" disabled={busy} onChange={event => {
-            const file = event.currentTarget.files?.[0];
+          <input type="file" accept="image/*" multiple disabled={busy} onChange={event => {
+            const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
-            if (file) void image('chat', file);
+            if (files.length) void handleImages('chat', files);
           }} />
         </label>
       ) : (
@@ -895,7 +1074,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       .map(record => ({ id: record.batch.batchId, createdAt: record.createdAt, card: renderProposal(record) })),
     [demoMode, legacyCards, demoBatchId, linkedCards, active, profile, cabinet, sampleItems, db],
   );
-  const isChatWelcome = view === 'chat' && !history.session && !messages.length && !state && !visibleChatProposals.length;
+  const isChatWelcome = view === 'chat' && !history.session && !messages.length && !state && !visibleChatProposals.length && !inlineCheck && !streamingText;
   const chat = <SafetyChat prefill={chatPrefill} onSend={(submittedText) => {
     const text = (submittedText ?? '').trim();
     if (!text || proposalLock.current) return;
@@ -956,8 +1135,94 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
         return;
       }
     }
-    void (async () => { if (await orchestrate(text)) return; if (isManagementIntent(text)) await propose(text); else begin('chat', text); })();
-  }} onImage={(blob, draftText) => void image('chat', blob, draftText)} state={state} messages={messages} demo={demoMode} busy={busy || proposalBusy}
+    void (async () => {
+      if (demoMode) {
+        if (isManagementIntent(text)) await propose(text); else begin('chat', text);
+        return;
+      }
+      if (model?.hasReasoning) {
+        const live = ++token.current;
+        setBusy(true);
+        try {
+          const route = await model.parseUserMedicationQuery(text, {
+            recentMessages: messages.filter((m): m is typeof m & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant').slice(-6).map(m => ({ role: m.role, content: m.content })),
+            cabinetSummary: buildCabinetSummaryText(),
+          });
+          if (live !== token.current) return;
+          setBusy(false);
+          if (route.intent === 'GENERAL_QA' || route.intent === 'CABINET_QUERY') {
+            await runStreamChat(text);
+            return;
+          }
+          if (route.intent === 'CABINET_ACTION') {
+            if (await orchestrate(text)) return;
+            await propose(text);
+            return;
+          }
+          if (route.medications.length > 0) {
+            const effectiveProfile = profile ?? GUEST_PROFILE;
+            const activeCab = profile && route.includeCabinet ? cabinet : [];
+            const { machine, blocked } = start('chat', text, effectiveProfile, activeCab, false);
+            recordUser(text);
+            if (blocked) { recordResult(machine.current); return; }
+            openInlineCheckCard(machine, effectiveProfile.id, false, [...route.medications], 'MANUAL', text, [], route.includeCabinet && Boolean(profile));
+            return;
+          }
+        } catch {
+          if (live === token.current) setBusy(false);
+          // Fall back cleanly to offline mention detection
+        }
+      }
+      if (isManagementIntent(text) && model?.hasReasoning) {
+        if (await orchestrate(text)) return;
+        await propose(text);
+        return;
+      }
+      const offlineDrafts = buildOfflineDrafts(text);
+      if (offlineDrafts.length > 0) {
+        const effectiveProfile = profile ?? GUEST_PROFILE;
+        const activeCab = profile ? cabinet : [];
+        const { machine, blocked } = start('chat', text, effectiveProfile, activeCab, false);
+        recordUser(text);
+        if (blocked) { recordResult(machine.current); return; }
+        const note = !model?.hasReasoning
+          ? '离线识别出以上药品（未连接 AI）。可补填单次剂量/每天次数，或点「核对无误，开始查冲突」先查已知冲突。'
+          : '已为你预填药品草稿，请核对后开始查冲突。';
+        openInlineCheckCard(machine, effectiveProfile.id, false, offlineDrafts, 'MANUAL', text, [note], Boolean(profile));
+        return;
+      }
+      begin('chat', text);
+    })();
+  }}
+    onImage={(blob, draftText) => void image('chat', blob, draftText)}
+    onImages={(blobs, draftText) => void handleImages('chat', blobs, draftText)}
+    onCaptureCamera={host?.mediaCapture ? () => captureNativeImage('CAMERA') : undefined}
+    onCaptureGallery={host?.mediaCapture ? () => captureNativeImage('GALLERY') : undefined}
+    inlineCheckCard={inlineCheck ? (
+      <InlineCheckCard
+        key={inlineCheck.id}
+        drafts={inlineCheck.drafts}
+        notes={inlineCheck.notes}
+        hasProfile={Boolean(profile)}
+        busy={busy}
+        onConfirm={confirmInlineCheck}
+        onEditFull={(draft) => {
+          setInlineCheck(undefined);
+          setEditor({
+            id: inlineCheck.id,
+            draft: stripExpiry(draft),
+            member: inlineCheck.member,
+            machine: inlineCheck.machine,
+            entry: 'chat',
+            demo: inlineCheck.demo,
+            source: inlineCheck.source,
+          });
+        }}
+        onCancel={() => { setInlineCheck(undefined); setState(null); }}
+      />
+    ) : undefined}
+    streamingReply={streamingText}
+    state={state} messages={messages} demo={demoMode} busy={busy || proposalBusy}
     proposals={visibleChatProposals}
     feedback={proposalFeedback} shortcuts={demoMode || publicDemo ? shortcuts : realUserPrompts} quickActions={quickActions} footer={footerNode} canUseImage={canUseImage} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')}
     onOpenHandoff={openHandoff}
@@ -1071,6 +1336,6 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
         </Suspense>
       </Modal>
     )}
-    {editor && <Modal title={editor.editing ? '编辑药品与日程' : '记一盒药'} description="填好常用信息就能自动排好日程；不确定的内容可以留空。" onClose={() => { setEditor(undefined); setState(null); }}><Suspense fallback={viewFallback}><LazyMedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} regimen={editor.editing?.regimen} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Suspense></Modal>}
+    {editor && <Modal title={editor.editing ? '编辑药品与日程' : '记一盒药'} description="填好常用信息就能自动排好日程；不确定的内容可以留空。" onClose={() => { setEditor(undefined); setState(null); }}><Suspense fallback={viewFallback}><LazyMedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} regimen={editor.editing?.regimen} expiryDate={editor.editing?.expiryDate} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Suspense></Modal>}
   </div>;
 }

@@ -1,22 +1,66 @@
-import { generateObject, generateText, jsonSchema, stepCountIs, tool, zodSchema, type JSONSchema7, type LanguageModel, type ModelMessage } from 'ai';
+import { generateObject, generateText, jsonSchema, stepCountIs, streamText, tool, zodSchema, type JSONSchema7, type LanguageModel, type ModelMessage } from 'ai';
 import {
   ActionProposalBatchSchema,
+  BoxExtractionDraftSchema,
+  ExtractionBatchSchema,
   ExtractionDraftSchema,
   RiskLevelSchema,
   type ActionProposalBatch,
   type AnalysisResult,
+  type BoxExtractionDraft,
+  type ExtractionBatch,
   type ExtractionDraft,
+  type PersonaMode,
   type ProviderProtocol,
   type RiskLevel,
 } from '@takepill/shared';
 import { z } from 'zod';
+import { lookupCompoundFormulaHint } from '../engine/cn-drug-dictionary';
 import { inspectPreGuardrail } from '../guardrails/pre';
 import { wantsRiskCheck } from './action-proposals';
 
 const actionProposalRawSchema = z.toJSONSchema(ActionProposalBatchSchema, { io: 'input' }) as JSONSchema7;
 const extractionRawSchema = z.toJSONSchema(ExtractionDraftSchema, { io: 'input' }) as JSONSchema7;
+const extractionBatchRawSchema = z.toJSONSchema(ExtractionBatchSchema, { io: 'input' }) as JSONSchema7;
 const actionProposalSchemaText = JSON.stringify(actionProposalRawSchema);
 const extractionSchemaText = JSON.stringify(extractionRawSchema);
+const extractionBatchSchemaText = JSON.stringify(extractionBatchRawSchema);
+
+export const UserQueryIntentSchema = z.enum(['SAFETY_CHECK', 'GENERAL_QA', 'CABINET_QUERY', 'CABINET_ACTION']);
+export type UserQueryIntent = z.infer<typeof UserQueryIntentSchema>;
+
+export const UserQueryRouteSchema = z.strictObject({
+  intent: UserQueryIntentSchema,
+  includeCabinet: z.boolean().default(false),
+  medications: z.array(BoxExtractionDraftSchema).max(6).default([]),
+  directHint: z.string().max(200).optional(),
+});
+export type UserQueryRoute = z.infer<typeof UserQueryRouteSchema>;
+const userQueryRouteRawSchema = z.toJSONSchema(UserQueryRouteSchema, { io: 'input' }) as JSONSchema7;
+const userQueryRouteSchemaText = JSON.stringify(userQueryRouteRawSchema);
+
+export interface MedicationImageInput {
+  readonly bytes: Uint8Array;
+  readonly mediaType: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
+export interface StreamExplainOptions {
+  readonly personaMode?: PersonaMode;
+  readonly userQuestion?: string;
+  readonly payload?: unknown;
+  readonly abortSignal?: AbortSignal;
+}
+
+export interface StreamChatOptions {
+  readonly personaMode?: PersonaMode;
+  readonly cabinetContext?: string;
+  readonly abortSignal?: AbortSignal;
+}
+
+export interface QueryRouteContext {
+  readonly recentMessages?: readonly { readonly role: 'user' | 'assistant'; readonly content: string }[];
+  readonly cabinetSummary?: string;
+}
 
 const explanationSchema = z.object({
   claims: z.array(z.object({ text: z.string().min(1), evidenceIds: z.array(z.string().regex(/^E[1-9]\d*$/)).min(1) })),
@@ -35,10 +79,28 @@ const riskClassificationRawSchema = z.toJSONSchema(riskClassificationSchema, { i
 const riskClassificationSchemaText = JSON.stringify(riskClassificationRawSchema);
 
 const actionProposalSystem = `你只把当前输入中的明确管理请求提取成待用户核对的草稿。不要执行操作、给出医嘱、建议改药、判断相互作用或声称操作已完成。
+支持一句话批量录入多盒药品：如果用户提到多个药品，为每个药品生成独立的 add_cabinet_item 动作（最多 12 个）。若用户明确提到有效期（如“2027年3月过期”或“2027-06-15到期”），将 expiryDate 填为 YYYY-MM-DD（仅到月份时填该月最后一天并写入 warnings 提醒核对具体日）。
 只提议用户明确要求的建档/改档、药箱增删改、日历导出操作。没有明确提供的剂量、频次、健康状态、提醒日期或时间不要猜；用 Schema 允许的未知值、null 或省略，必要时在 warnings 提醒核对。只有用户明确要求无限期每天提醒时才将 days 设为 null。
 现有成员只能用 scope=current，同批新建成员用 scope=created 并引用该建档动作的 actionId。同批 actionId 必须唯一，仅用于草稿内部关联；现有药箱目标只用用户提供的 name。不要生成或传播任何持久化的成员、条目或其他内部 ID；batchId 固定填 draft。
 严格按以下 JSON Schema 输出单个 JSON 对象：${actionProposalSchemaText}`;
 const extractionSystem = `只输出药盒或说明书的结构化识别草稿，不要判断风险；不确定字段填 null 或 UNKNOWN。严格按以下 JSON Schema 输出单个 JSON 对象：${extractionSchemaText}`;
+const multiExtractionSystem = `你是中文家庭药盒与说明书结构化识别助手，只提取包装/说明书上真实可见的信息，绝不判断风险或编造剂量。
+识别规则：
+1. 如果多张图片是同一盒药的不同面（如正面商品名 + 背面【成份】/【用法用量】/有效期），合并为 1 条药品记录。
+2. 如果多张图片拍摄了不同药品，分别输出多条记录（最多 6 条，写入 items 数组）。
+3. 重点读取【成份】栏：拆分每一个活性成分，填入中文 labelName、对应英文标准 INN（WHO 通用名，如 acetylsalicylic acid、acetaminophen、ibuprofen、atorvastatin、amlodipine）及单次含量 dosePerIntake，来源标为 provenance: "PACKAGE_INSERT_PHOTO"。
+4. 重点读取【用法用量】栏：填入 frequency（每天几次或按需最高次数）；如果清晰印有成人/儿童每日最大剂量，填入该成分的 labelMaxDailyDose（provenance 同样填 "PACKAGE_INSERT_PHOTO"，populationScope 按说明书填 ADULT/PEDIATRIC/GENERAL/UNKNOWN，并保留简短原文 excerpt）。
+5. 重点读取有效期（EXP / 有效期至），转换为 YYYY-MM-DD 填入 expiryDate（仅年月时可填当月最后一天并在 notes 提醒核对）。
+6. 任何模糊、反光、被遮挡或未印出的字段坚决填 null 或 UNKNOWN，不要猜。
+严格按以下 JSON Schema 输出单个 JSON 对象：${extractionBatchSchemaText}`;
+const queryRouteSystem = `你是 TakePill 家庭用药安全台的意图解析器，只输出单个 JSON 对象，不要回答医疗结论或自行判定安全/冲突。
+intent 分类规则：
+- SAFETY_CHECK：用户想排查两种/多种药能否一起吃、某药与在服药/保健品是否冲突、是否重复成分/日剂量超量、或换药对比。提取用户提到的所有药品填入 medications（1..6 个，每项尽力填入商品名/中文通用名/标准英文 INN，若用户说了剂量频次则填入，没说就填 null / UNKNOWN，来源标 "MODEL_MEMORY"）；若提到“和我现在吃的/药箱里的药”则 includeCabinet=true。
+- CABINET_QUERY：用户想查询自己家庭药箱里的信息（如“我有哪些退烧药”“有没有快过期的药”“我每天早上吃什么”）。
+- CABINET_ACTION：用户明确要求录入/修改/删除/建档/排日程/导出日历（如“帮我把布洛芬加进药箱，2027-03-01到期”）。
+- GENERAL_QA：纯用药常识或一般健康问答（如“阿莫西林饭前还是饭后吃”“漏服一次怎么办”“发烧多少度要去医院”“隔开两小时吃行吗”）。
+注意：不要把不确定成分编造为确定剂量；复方药不确切时可留空 ingredients 数组（客户端会自动叠加复方预警）。
+严格按以下 JSON Schema 输出单个 JSON 对象：${userQueryRouteSchemaText}`;
 const explanationSystem = `只解释输入中的确定性报告和证据编号；绝不改变风险等级；每条核心结论必须引用已有 Evidence ID。严格按以下 JSON Schema 输出单个 JSON 对象：${explanationSchemaText}`;
 const riskClassificationSystem = `你是无工具的药物风险初筛器：没有本地药库、外部数据源或历史对话，只能根据当前输入中给出的信息和可靠常识判断，并只输出分类结果。
 风险等级规则：
@@ -95,6 +157,10 @@ export interface StructuredModelAdapter {
   readonly reasoningModel: LanguageModel;
   readonly visionModel: LanguageModel | null;
   extractMedication(image: Uint8Array, mediaType: 'image/jpeg' | 'image/png' | 'image/webp'): Promise<{ draft: ExtractionDraft; attempts: number }>;
+  extractMedications?(images: readonly MedicationImageInput[], userHint?: string): Promise<{ batch: ExtractionBatch; attempts: number }>;
+  parseUserMedicationQuery?(input: string, context?: QueryRouteContext): Promise<UserQueryRoute>;
+  streamExplain?(analysis: AnalysisResult, options?: StreamExplainOptions): AsyncIterable<string>;
+  streamChatReply?(messages: readonly { role: 'user' | 'assistant'; content: string }[], options?: StreamChatOptions): AsyncIterable<string>;
   explain(analysis: AnalysisResult, payload?: unknown): Promise<string>;
   proposeActions(text: string): Promise<ActionProposalBatch>;
   classifyRisk(question: string): Promise<RiskClassification>;
@@ -279,6 +345,122 @@ export class VercelStructuredModelAdapter implements StructuredModelAdapter {
       }
     }
     throw new Error(`VLM_INVALID_JSON: ${redactSecret(lastError instanceof Error ? lastError.message : '结构化输出失败', this.config.apiKey)}`);
+  }
+
+  public async extractMedications(images: readonly MedicationImageInput[], userHint?: string): Promise<{ batch: ExtractionBatch; attempts: number }> {
+    if (!this.visionModel) throw new Error('VISION_UNAVAILABLE');
+    if (images.length === 0 || images.length > 4) throw new Error('INVALID_IMAGE_COUNT');
+    let lastError: unknown;
+    const hintText = userHint?.trim() ? `\n用户补充说明：${userHint.trim().slice(0, 300)}` : '';
+    const promptText = `共 ${images.length} 张药盒或说明书图片，请按规则合并同一盒或拆分多盒，输出完整结构化 JSON。${hintText}`;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const batch = await this.runStructured(this.visionModel, ExtractionBatchSchema, extractionBatchRawSchema, {
+          system: attempt === 1 ? multiExtractionSystem : `${multiExtractionSystem}\n上次输出未通过校验；请严格按 JSON Schema 输出。`,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              ...images.map((img) => ({ type: 'image' as const, image: img.bytes, mediaType: img.mediaType })),
+            ],
+          }],
+        });
+        return { batch, attempts: attempt };
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw new Error(`VLM_INVALID_JSON: ${redactSecret(lastError instanceof Error ? lastError.message : '结构化输出失败', this.config.apiKey)}`);
+  }
+
+  public async parseUserMedicationQuery(input: string, context?: QueryRouteContext): Promise<UserQueryRoute> {
+    if (inspectPreGuardrail('query-route', 'current', input).status === 'BLOCKED') {
+      return { intent: 'SAFETY_CHECK', includeCabinet: false, medications: [] };
+    }
+    const recent = (context?.recentMessages ?? []).slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 300),
+    }));
+    const payload = {
+      currentInput: input.slice(0, 800),
+      ...(recent.length ? { recentMessages: recent } : {}),
+      ...(context?.cabinetSummary ? { cabinetSummary: context.cabinetSummary.slice(0, 600) } : {}),
+    };
+    const route = await this.runStructured(this.reasoningModel, UserQueryRouteSchema, userQueryRouteRawSchema, {
+      system: queryRouteSystem,
+      prompt: JSON.stringify(payload),
+      temperature: 0,
+    });
+    // Deterministic enrichment: attach unverified hidden-Western-ingredient hints for famous CN compound cold drugs
+    const enrichedMeds = route.medications.map((med) => {
+      if (med.ingredients.length > 0) return med;
+      const hint = lookupCompoundFormulaHint(med.productName ?? med.chineseGenericName ?? '');
+      if (!hint) return med;
+      return {
+        ...med,
+        category: med.category === 'UNKNOWN' ? 'MEDICATION' as const : med.category,
+        ingredients: hint.typicalIngredients.map((part) => ({
+          labelName: part.labelName,
+          inn: part.inn,
+          rxcui: null,
+          dosePerIntake: null,
+          provenance: 'MODEL_MEMORY' as const,
+        })),
+        contraindicationExcerpts: [...med.contraindicationExcerpts, hint.warning],
+      };
+    });
+    return { ...route, medications: enrichedMeds };
+  }
+
+  public async *streamExplain(analysis: AnalysisResult, options?: StreamExplainOptions): AsyncIterable<string> {
+    const persona = options?.personaMode === 'clinical'
+      ? '请用冷静、克制、专业且易懂的医疗核对口吻回答，不带角色腔调。'
+      : '请用「恢复子」的自然、温和、平等大白话口吻回答，结论先行，不要堆无意义寒暄或 Emoji。';
+    const system = `你是家庭用药安全助手。${persona}
+铁律（绝不可违反）：
+1. 只能依据下面提供的「本地确定性检查结果」与 [E#] 证据编号解读，**严禁**降低任何高风险（HIGH）、中风险（MODERATE）或未知（UNKNOWN）等级，**严禁**把查不到或 UNKNOWN 说成“安全 / 可以放心一起吃”。
+2. 回答结构：先用 1～2 句给出核心结论与风险等级；再分要点解释关键冲突、重复成分或日剂量，并在每个结论后保留对应 [E#] 编号；最后说明还缺哪些关键信息及下一步建议。
+3. 若报告中存在未收录成分（如纯中成药、冷门草药）导致 UNKNOWN，可在文末单独加一段以「【AI 补充提示（未经本地药库核实）】」开头的温和提醒，补充常见关注点但明确声明未经药库核实。
+4. 绝不给出处方调整、停换药或诊断结论。`;
+    const body = {
+      ...(options?.userQuestion ? { userQuestion: options.userQuestion.slice(0, 400) } : {}),
+      deterministicResult: options?.payload ?? analysis,
+    };
+    const result = streamText({
+      model: this.reasoningModel,
+      system,
+      prompt: JSON.stringify(body),
+      maxRetries: 0,
+      ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
+    });
+    for await (const delta of result.textStream) {
+      if (delta) yield delta;
+    }
+  }
+
+  public async *streamChatReply(
+    messages: readonly { role: 'user' | 'assistant'; content: string }[],
+    options?: StreamChatOptions,
+  ): AsyncIterable<string> {
+    const persona = options?.personaMode === 'clinical'
+      ? '请用冷静、克制、条理清晰的语言回答。'
+      : '请用「恢复子」的自然、温和、平等大白话口吻回答，结论先行，简洁连贯，不要堆无意义寒暄或 Emoji。';
+    const system = `你是 TakePill 本地家庭用药助手。${persona}
+职责与红线：
+1. 可以回答一般用药常识（如饭前/饭后、漏服原则、保存方式）、解释用户当前药箱清单（仅基于下方提供的脱敏药箱摘要）、以及承接上一轮对话做温和科普。
+2. 当用户追问「这两种药能不能一起吃 / 换成某药行吗 / 剂量超没超」而没有对应本地确定性检查结果时，不要凭记忆给出“安全 / 可以放心同服”的结论，提醒用户发药名或拍药盒让我走本地药库精确核查。
+3. 绝不诊断疾病、不开处方、不建议擅自停换处方药；出现急症信号提示立即就医或拨打 120。
+${options?.cabinetContext ? `\n当前成员在服药箱摘要（仅供参考，含有效期）：\n${options.cabinetContext}` : ''}`;
+    const result = streamText({
+      model: this.reasoningModel,
+      system,
+      messages: messages.slice(-10).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
+      maxRetries: 0,
+      ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
+    });
+    for await (const delta of result.textStream) {
+      if (delta) yield delta;
+    }
   }
 
   public async proposeActions(text: string): Promise<ActionProposalBatch> {

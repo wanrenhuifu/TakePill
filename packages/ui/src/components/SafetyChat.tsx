@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, CheckCircle2, ChevronDown, FileText, ImagePlus, ShieldAlert } from 'lucide-react';
+import { ArrowUp, Camera, CheckCircle2, ChevronDown, FileText, ImagePlus, ShieldAlert, X } from 'lucide-react';
 import { buildUncertaintyFallbackGuidance, type GuardrailReason } from '@takepill/core/browser';
 import { FsmPhaseSchema, type AnalysisResult, type CabinetItem, type EmergencyActionAdapter, type FamilyProfile, type FsmState } from '@takepill/shared';
 import type { ChatMessageRecord, ChatOrchestrationBlock } from '../storage/db';
@@ -275,12 +275,19 @@ function RunResult({ state, demo = false, busy, onClarify, onExplain, onOpenHand
   </>;
 }
 
+type StagedImage = { id: string; blob: Blob; url: string };
+
+const MAX_STAGED_IMAGES = 4;
+
 const ChatComposer = memo(function ChatComposer({
   controlledInput,
   onControlledChange,
   prefill,
   onSend,
   onImage,
+  onImages,
+  onCaptureCamera,
+  onCaptureGallery,
   demo,
   busy,
   canUseImage,
@@ -291,8 +298,11 @@ const ChatComposer = memo(function ChatComposer({
   controlledInput?: string | undefined;
   onControlledChange?: ((value: string) => void) | undefined;
   prefill?: { readonly token: number; readonly text: string } | null | undefined;
-  onSend: (text?: string) => void;
+  onSend: (text?: string, images?: readonly Blob[]) => void;
   onImage: (image: Blob, draftText?: string) => void;
+  onImages?: ((images: readonly Blob[], draftText?: string) => void) | undefined;
+  onCaptureCamera?: (() => Promise<Blob | null>) | undefined;
+  onCaptureGallery?: (() => Promise<Blob | null>) | undefined;
   demo: boolean;
   busy: boolean;
   canUseImage: boolean;
@@ -304,11 +314,18 @@ const ChatComposer = memo(function ChatComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isControlled = controlledInput !== undefined && onControlledChange !== undefined;
   const [localInput, setLocalInput] = useState('');
+  const [staged, setStaged] = useState<StagedImage[]>([]);
+  const stagedRef = useRef<StagedImage[]>([]);
+  stagedRef.current = staged;
   const value = isControlled ? controlledInput : localInput;
 
   useEffect(() => {
     draftRef.current = value;
   }, [value, draftRef]);
+
+  useEffect(() => () => {
+    for (const item of stagedRef.current) URL.revokeObjectURL(item.url);
+  }, []);
 
   useEffect(() => {
     if (!prefill || isControlled) return;
@@ -325,56 +342,167 @@ const ChatComposer = memo(function ChatComposer({
     else setLocalInput(next);
   }
 
+  function addStagedBlobs(blobs: readonly Blob[]) {
+    if (!blobs.length) return;
+    setStaged((prev) => {
+      const room = Math.max(0, MAX_STAGED_IMAGES - prev.length);
+      const next = blobs.slice(0, room).map((blob) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        blob,
+        url: URL.createObjectURL(blob),
+      }));
+      return [...prev, ...next];
+    });
+  }
+
+  function removeStaged(id: string) {
+    setStaged((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((item) => item.id !== id);
+    });
+  }
+
+  function clearStaged() {
+    setStaged((prev) => {
+      for (const item of prev) URL.revokeObjectURL(item.url);
+      return [];
+    });
+  }
+
+  function submitAll() {
+    const submittedText = value.trim();
+    const attached = staged.map((item) => item.blob);
+    if ((!submittedText && attached.length === 0) || busy) return;
+    if (!isControlled) {
+      setLocalInput('');
+      draftRef.current = '';
+    }
+    clearStaged();
+    if (attached.length > 0 && onImages) {
+      onImages(attached, submittedText);
+    } else if (attached.length === 1 && !onImages) {
+      onImage(attached[0]!, submittedText);
+    } else {
+      onSend(submittedText);
+    }
+  }
+
   return (
-    <form className="chat-compose" onSubmit={event => {
+    <form className="chat-compose-shell" onSubmit={event => {
       event.preventDefault();
-      const submitted = value.trim();
-      if (!submitted || busy) return;
-      if (!isControlled) {
-        setLocalInput('');
-        draftRef.current = '';
-      }
-      onSend(submitted);
+      submitAll();
     }}>
-      <label className="sr-only" htmlFor={inputId}>输入你的问题</label>
-      <textarea
-        ref={textareaRef}
-        id={inputId}
-        value={value}
-        onChange={event => updateValue(event.target.value)}
-        rows={1}
-        placeholder="拍药盒，或问两种药能不能一起吃…"
-      />
-      <div className="compose-actions">
-        {canUseImage
-          ? <label className="button button-secondary file-button compose-media-btn" aria-label="添加图片"><ImagePlus size={18} aria-hidden="true" /><span className="compose-action-label">添加图片</span><input type="file" accept="image/*" disabled={busy} onChange={event => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = '';
-            if (!file) return;
-            const currentDraft = draftRef.current;
-            if (!isControlled) { setLocalInput(''); draftRef.current = ''; }
-            onImage(file, currentDraft);
-          }} /></label>
-          : <div className="vision-hint-inline">
-              {!demo && onOpenSettings ? <button type="button" className="button button-ghost compose-media-btn" onClick={onOpenSettings}
-                aria-label="去设置视觉模型" title={visionHint}><ImagePlus size={18} aria-hidden="true" /><span className="compose-action-label">设置图片识别</span></button>
-                : <small className="muted">{visionHint ?? '演示模式仅支持手动输入'}</small>}
-            </div>}
-        <button className="button button-primary compose-send-btn" disabled={!value.trim() || busy}><span className="compose-send-label">发送</span><ArrowUp size={18} strokeWidth={2.3} aria-hidden="true" /></button>
+      {staged.length > 0 && (
+        <div className="compose-staged-strip" aria-label={`已添加 ${staged.length} 张药盒照片`}>
+          {staged.map((item, idx) => (
+            <div key={item.id} className="compose-staged-thumb">
+              <img src={item.url} alt={`待识别照片 ${idx + 1}`} />
+              <button
+                type="button"
+                className="compose-staged-remove"
+                aria-label={`移除第 ${idx + 1} 张照片`}
+                onClick={() => removeStaged(item.id)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+          <span className="compose-staged-hint">{staged.length}/{MAX_STAGED_IMAGES} 张 · 点发送识别</span>
+        </div>
+      )}
+      <div className="chat-compose">
+        <label className="sr-only" htmlFor={inputId}>输入你的问题</label>
+        <textarea
+          ref={textareaRef}
+          id={inputId}
+          value={value}
+          onChange={event => updateValue(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              submitAll();
+            }
+          }}
+          rows={1}
+          placeholder={staged.length > 0 ? '可补充说明（如：正反面同一盒），点发送识别…' : '拍药盒，或问两种药能不能一起吃…'}
+        />
+        <div className="compose-actions">
+          {canUseImage ? (
+            <>
+              {onCaptureCamera && (
+                <button
+                  type="button"
+                  className="button button-secondary compose-media-btn"
+                  aria-label="拍照识药"
+                  disabled={busy || staged.length >= MAX_STAGED_IMAGES}
+                  onClick={() => void onCaptureCamera().then((blob) => { if (blob) addStagedBlobs([blob]); }).catch(() => undefined)}
+                >
+                  <Camera size={18} aria-hidden="true" />
+                  <span className="compose-action-label">拍照</span>
+                </button>
+              )}
+              {onCaptureGallery ? (
+                <button
+                  type="button"
+                  className="button button-secondary compose-media-btn"
+                  aria-label="从相册选图"
+                  disabled={busy || staged.length >= MAX_STAGED_IMAGES}
+                  onClick={() => void onCaptureGallery().then((blob) => { if (blob) addStagedBlobs([blob]); }).catch(() => undefined)}
+                >
+                  <ImagePlus size={18} aria-hidden="true" />
+                  <span className="compose-action-label">选图</span>
+                </button>
+              ) : (
+                <label className="button button-secondary file-button compose-media-btn" aria-label="添加图片（最多4张）">
+                  <ImagePlus size={18} aria-hidden="true" />
+                  <span className="compose-action-label">添加图片</span>
+                  <input type="file" accept="image/*" multiple disabled={busy || staged.length >= MAX_STAGED_IMAGES} onChange={event => {
+                    const files = Array.from(event.currentTarget.files ?? []);
+                    event.currentTarget.value = '';
+                    if (!files.length) return;
+                    addStagedBlobs(files);
+                  }} />
+                </label>
+              )}
+            </>
+          ) : (
+            <div className="vision-hint-inline">
+              {!demo && onOpenSettings ? (
+                <button type="button" className="button button-ghost compose-media-btn" onClick={onOpenSettings}
+                  aria-label="去设置视觉模型" title={visionHint}>
+                  <ImagePlus size={18} aria-hidden="true" />
+                  <span className="compose-action-label">设置图片识别</span>
+                </button>
+              ) : (
+                <small className="muted">{visionHint ?? '演示模式仅支持手动输入'}</small>
+              )}
+            </div>
+          )}
+          <button type="submit" className="button button-primary compose-send-btn" disabled={(!value.trim() && staged.length === 0) || busy}>
+            <span className="compose-send-label">发送</span>
+            <ArrowUp size={18} strokeWidth={2.3} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </form>
   );
 });
 
-export function SafetyChat({ input, setInput, prefill, onSend, onImage, state, messages, demo, busy, canUseImage, visionHint, onOpenSettings, onClarify, onExplain, onOpenHandoff, canAddCandidate, onAddCandidate, proposals, shortcuts, quickActions, feedback, footer, heading, subtitle, summary, hasSession, profile, cabinet, emergencyAdapter }: {
+export function SafetyChat({ input, setInput, prefill, onSend, onImage, onImages, onCaptureCamera, onCaptureGallery, state, messages, demo, busy, canUseImage, visionHint, onOpenSettings, onClarify, onExplain, onOpenHandoff, canAddCandidate, onAddCandidate, inlineCheckCard, streamingReply, proposals, shortcuts, quickActions, feedback, footer, heading, subtitle, summary, hasSession, profile, cabinet, emergencyAdapter }: {
   input?: string; setInput?: (value: string) => void;
   prefill?: { readonly token: number; readonly text: string } | null;
   onSend: (text?: string) => void; onImage: (image: Blob, draftText?: string) => void;
+  onImages?: (images: readonly Blob[], draftText?: string) => void;
+  onCaptureCamera?: () => Promise<Blob | null>;
+  onCaptureGallery?: () => Promise<Blob | null>;
   state: FsmState | null; messages: readonly ChatMessageRecord[]; demo: boolean; busy: boolean; canUseImage: boolean;
   visionHint?: string; onOpenSettings?: () => void;
   onClarify: (option: string) => void; onExplain?: () => void;
   onOpenHandoff?: (options: HandoffOpenOptions) => void;
   canAddCandidate?: boolean; onAddCandidate?: () => void;
+  inlineCheckCard?: ReactNode;
+  streamingReply?: string;
   proposals: readonly { id: string; createdAt: string; card: ReactNode }[];
   shortcuts?: ReactNode; quickActions?: ReactNode; feedback?: ReactNode; footer?: ReactNode; heading: string; subtitle?: string; summary: ReactNode; hasSession: boolean;
   profile?: FamilyProfile; cabinet?: readonly CabinetItem[]; emergencyAdapter?: EmergencyActionAdapter;
@@ -383,11 +511,11 @@ export function SafetyChat({ input, setInput, prefill, onSend, onImage, state, m
   const scrollRef = useRef<HTMLDivElement>(null);
   const [phaseExpanded, setPhaseExpanded] = useState(false);
   const current = state ? FsmPhaseSchema.options.indexOf(state.phase) : -1;
-  const welcome = !hasSession && !messages.length && !state && !proposals.length;
+  const welcome = !hasSession && !messages.length && !state && !proposals.length && !inlineCheckCard && !streamingReply;
   useEffect(() => {
     if (welcome || !scrollRef.current) return;
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [welcome, messages.length, state?.status, state?.phase]);
+  }, [welcome, messages.length, state?.status, state?.phase, Boolean(inlineCheckCard), streamingReply]);
   const phaseSummaryLabel = !state
     ? ''
     : state.status === 'BLOCKED'
@@ -459,6 +587,13 @@ export function SafetyChat({ input, setInput, prefill, onSend, onImage, state, m
         <div className="chat-stream">
           {timeline.map(entry => <div key={entry.id} className="pc-chat-entry">{entry.content}</div>)}
           {state && <RunResult state={state} demo={demo} busy={busy} onClarify={onClarify} onExplain={onExplain} onOpenHandoff={onOpenHandoff} canAddCandidate={canAddCandidate} onAddCandidate={onAddCandidate} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} />}
+          {inlineCheckCard}
+          {streamingReply !== undefined && streamingReply.length > 0 && (
+            <p className="assistant-bubble assistant-bubble-streaming" role="status" aria-live="polite">
+              {streamingReply}
+              <span className="stream-cursor" aria-hidden="true" />
+            </p>
+          )}
         </div>
       </>}
       {welcome && quickActions}
@@ -473,6 +608,9 @@ export function SafetyChat({ input, setInput, prefill, onSend, onImage, state, m
         prefill={prefill}
         onSend={onSend}
         onImage={onImage}
+        onImages={onImages}
+        onCaptureCamera={onCaptureCamera}
+        onCaptureGallery={onCaptureGallery}
         demo={demo}
         busy={busy}
         canUseImage={canUseImage}

@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:f
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_OUTPUT, LOCAL_WARNING, readBundle, ROOT, verifyWebCopy } from '../../../scripts/build-db/src/artifacts';
+import { LOCAL_WARNING, PUBLIC_NONCOMMERCIAL_NOTICE, readBundle, resolvePreferredDbPath, ROOT, verifyWebCopy } from '../../../scripts/build-db/src/artifacts';
 
 const mobileAssetsDir = resolve(ROOT, 'apps/mobile/public/assets');
 const kitSvgSource = resolve(ROOT, 'apps/web-edge/public/medicine-kit.svg');
@@ -17,12 +17,13 @@ export function assertLocalDistribution(env: NodeJS.ProcessEnv = process.env): v
 
 export async function prepareMobileAssets(
   targetAssetsDir = mobileAssetsDir,
-  dbPath = DEFAULT_OUTPUT,
+  dbPath = resolvePreferredDbPath(),
 ): Promise<void> {
   assertLocalDistribution();
   const { gz, manifest } = await readBundle(dbPath);
   const manifestPath = dbPath.replace(/\.db$/i, '.manifest.json');
-  console.warn(LOCAL_WARNING, manifest.manifestVersion === 1 ? '旧清单来源日期未核实。' : '');
+  const notice = manifest.distribution === 'NONCOMMERCIAL_DDINTER_ONLY' ? PUBLIC_NONCOMMERCIAL_NOTICE : LOCAL_WARNING;
+  console.warn(notice, manifest.manifestVersion === 1 ? '旧清单来源日期未核实。' : '');
 
   await mkdir(targetAssetsDir, { recursive: true });
   if ((await readdir(targetAssetsDir)).some((entry) => /\.db$/i.test(entry))) {

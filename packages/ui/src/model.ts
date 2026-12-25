@@ -2,6 +2,7 @@ import {
   ActionProposalBatchSchema,
   emptyModelSettings,
   ExplanationSchema,
+  ExtractionBatchSchema,
   FAERS_LIMITATION,
   getProviderPreset,
   MedicationImageSchema,
@@ -10,10 +11,12 @@ import {
   type ActionProposalBatch,
   type AnalysisResult,
   type Explanation,
+  type ExtractionBatch,
   type ExtractionDraft,
   type HttpAdapter,
   type MedicationImage,
   type ModelSettings,
+  type PersonaMode,
   type SourceEvidenceAdapter,
 } from '@takepill/shared';
 import {
@@ -25,6 +28,8 @@ import {
   probeMcpEndpoint,
   type BoundedOrchestrationOptions,
   type BoundedOrchestrationResult,
+  type QueryRouteContext,
+  type UserQueryRoute,
 } from '@takepill/core/browser';
 import type { ConnectionTestResult, TestProviderConnectionOptions } from '@takepill/core/factory';
 import { BrowserHttpAdapter } from './adapters/browser';
@@ -149,6 +154,33 @@ function explanationPayload({ report, evidence }: AnalysisResult) {
   return { report: { findings: withIncludedRefs(findings), dailyDoses: withIncludedRefs(dailyDoses) }, evidence: { items } };
 }
 
+function richExplanationPayload({ report, evidence }: AnalysisResult) {
+  return {
+    overallRisk: report.overallRisk,
+    findings: report.findings.slice(0, 20).map((f) => ({
+      kind: f.kind,
+      subject: f.subject,
+      level: f.assessment.level,
+      reason: f.assessment.reason,
+      evidenceIds: f.assessment.evidenceIds,
+      ...(f.spacing ? { spacingHours: f.spacing.minimumGapHours } : {}),
+    })),
+    dailyDoses: report.dailyDoses.slice(0, 12).map((d) => ({
+      ingredient: d.ingredient,
+      status: d.status,
+      total: d.total,
+      limit: d.limit,
+      evidenceIds: d.evidenceIds,
+    })),
+    evidence: evidence.items.slice(0, 30).map((item) => ({
+      id: item.id,
+      source: item.source,
+      title: item.title,
+      excerpt: item.excerpt.slice(0, 500),
+    })),
+  };
+}
+
 export interface BrowserModel {
   readonly hasReasoning: boolean;
   readonly hasVision: boolean;
@@ -158,6 +190,10 @@ export interface BrowserModel {
   createEvidenceAdapter(): SourceEvidenceAdapter;
   orchestrate?(options: Omit<BoundedOrchestrationOptions, 'model'> & { readonly model?: BoundedOrchestrationOptions['model'] }): Promise<BoundedOrchestrationResult>;
   extractMedication(image: MedicationImage): Promise<ExtractionDraft>;
+  extractMedications(images: readonly MedicationImage[], userHint?: string): Promise<ExtractionBatch>;
+  parseUserMedicationQuery(input: string, context?: QueryRouteContext): Promise<UserQueryRoute>;
+  streamExplain(analysis: AnalysisResult, options?: { personaMode?: PersonaMode; userQuestion?: string; abortSignal?: AbortSignal }): AsyncIterable<string>;
+  streamChatReply(messages: readonly { role: 'user' | 'assistant'; content: string }[], options?: { personaMode?: PersonaMode; cabinetContext?: string; abortSignal?: AbortSignal }): AsyncIterable<string>;
   explain(analysis: AnalysisResult): Promise<Explanation>;
   proposeActions(text: string): Promise<ActionProposalBatch>;
 }
@@ -208,19 +244,54 @@ export function createBrowserModel(config: ModelSettings, options?: ModelRuntime
       return new BoundedOrchestrator({ ...options, model: toolModel }).run();
     },
     async extractMedication(image) {
+      const batch = await this.extractMedications([image]);
+      return batch.items[0]!;
+    },
+    async extractMedications(images, userHint) {
       if (!vision) throw new Error(visionDisabledReason ?? '尚未配置视觉模型，请手动输入');
-      const input = MedicationImageSchema.parse(image);
+      const parsedImages = images.slice(0, 4).map((img) => MedicationImageSchema.parse(img));
+      if (parsedImages.length === 0) throw new Error('至少需要 1 张图片');
       try {
         const { createModelClient } = await import('@takepill/core/factory');
         const client = await createModelClient(settings, 'vision', { mode: 'browser' });
-        const { draft } = await client.extractMedication(input.bytes, input.mediaType);
-        return draft;
+        if (client.extractMedications) {
+          const { batch } = await client.extractMedications(parsedImages, userHint);
+          return ExtractionBatchSchema.parse(batch);
+        }
+        const { draft } = await client.extractMedication(parsedImages[0]!.bytes, parsedImages[0]!.mediaType);
+        return ExtractionBatchSchema.parse({ items: [draft] });
       } catch (error) {
         if (error instanceof Error && error.message.includes('白名单')) {
           throw error;
         }
         throw new Error('视觉模型不可用。请检查视觉支持、API Key 和浏览器跨域（CORS）权限，或改用手动输入。');
       }
+    },
+    async parseUserMedicationQuery(input, context) {
+      if (!main) throw new Error('尚未配置主模型');
+      const { createModelClient } = await import('@takepill/core/factory');
+      const client = await createModelClient(settings, 'text', { mode: 'browser' });
+      if (!client.parseUserMedicationQuery) throw new Error('当前模型客户端不支持自然语言路由解析');
+      return client.parseUserMedicationQuery(input, context);
+    },
+    async *streamExplain(analysis, streamOptions) {
+      if (!main) throw new Error('尚未配置主模型');
+      const { createModelClient } = await import('@takepill/core/factory');
+      const client = await createModelClient(settings, 'text', { mode: 'browser' });
+      if (!client.streamExplain) throw new Error('当前模型客户端不支持流式解释');
+      yield* client.streamExplain(analysis, {
+        payload: richExplanationPayload(analysis),
+        ...(streamOptions?.personaMode ? { personaMode: streamOptions.personaMode } : {}),
+        ...(streamOptions?.userQuestion ? { userQuestion: streamOptions.userQuestion } : {}),
+        ...(streamOptions?.abortSignal ? { abortSignal: streamOptions.abortSignal } : {}),
+      });
+    },
+    async *streamChatReply(messages, streamOptions) {
+      if (!main) throw new Error('尚未配置主模型');
+      const { createModelClient } = await import('@takepill/core/factory');
+      const client = await createModelClient(settings, 'text', { mode: 'browser' });
+      if (!client.streamChatReply) throw new Error('当前模型客户端不支持流式对话');
+      yield* client.streamChatReply(messages, streamOptions);
     },
     async proposeActions(text) {
       if (!main) throw new Error('尚未配置主模型，可使用本地演示。');

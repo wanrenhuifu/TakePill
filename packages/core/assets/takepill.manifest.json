@@ -1,15 +1,17 @@
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
+  "distribution": "NONCOMMERCIAL_DDINTER_ONLY",
   "schemaVersion": "2",
-  "databaseVersion": "db-v2-a3f05ef4f97f",
-  "cleaningScriptVersion": "build-db@2.0.0",
-  "builtAt": "2026-12-04T08:10:35.590Z",
+  "databaseVersion": "db-v2-5a046ce9afc8",
+  "cleaningScriptVersion": "build-db@2.2.0",
+  "builtAt": "2026-12-25T18:53:44.594Z",
   "sources": [
     {
       "id": "DDINTER",
       "name": "DDInter 2.0 (Drug-Drug Interaction Database)",
       "version": "2.0",
-      "publishedOrDownloadedAt": "2026-11-23",
+      "publishedOrDownloadedAt": null,
+      "dateStatus": "UNKNOWN",
       "license": "CC BY-NC-SA 4.0",
       "commercialUseAllowed": false,
       "attribution": "中南大学湘雅药学院 DDInter 2.0 (https://ddinter2.scbdd.com/)",
@@ -56,51 +58,25 @@
           "sha256": "353973fb300453946aea95733e8fb52338e4b59426d2ce6ca318363d4f84f10a"
         }
       ]
-    },
-    {
-      "id": "IDISK",
-      "name": "iDISK 2.0 (Integrated Dietary Supplement Knowledgebase)",
-      "version": "2.0",
-      "publishedOrDownloadedAt": "2026-11-23",
-      "license": "Apache License 2.0 (repository) + third-party sources (NIH DSLD, LNHPD, MSKCC)",
-      "commercialUseAllowed": false,
-      "attribution": "Yu Hou, Jeffrey R. Bishop, Hongfang Liu, Rui Zhang (J Med Internet Res 2025;27:e67677)",
-      "modifications": "抽取 DSI.csv 膳食补充剂实体与 dsi_d.csv 中的 interacts_with 关系及来源说明；跳过缺失名称记录且未捆绑体积过大的 DSP.csv。",
-      "inputFiles": [
-        {
-          "path": "fixtures/idisk/DSI.csv",
-          "bytes": 1546129,
-          "sha256": "e46e5e2990b7b417e78fc5fb3bf7eab72dac1598311bf50f7c0030dbc2c65397"
-        },
-        {
-          "path": "fixtures/idisk/dsi_d.csv",
-          "bytes": 65202,
-          "sha256": "d91c5b95b91da3cd299ec7375fe7e9b84aac3ed5b5392c5effd0931b1c72876b"
-        }
-      ]
     }
   ],
   "counts": {
-    "drugs": 10028,
-    "interactions": 160770,
+    "drugs": 1939,
+    "interactions": 160235,
     "sourceDrugCounts": {
-      "DDINTER": 1939,
-      "IDISK_D": 214,
-      "IDISK_DSI": 7875
+      "DDINTER": 1939
     },
     "sourceInteractionCounts": {
-      "DDINTER": 160235,
-      "IDISK": 535
+      "DDINTER": 160235
     },
     "severityCounts": {
       "MAJOR": 26914,
       "MODERATE": 96675,
       "MINOR": 6833,
-      "UNKNOWN": 30348
+      "UNKNOWN": 29813
     },
     "skippedRecords": {
-      "DSI_MISSING_NAME": 1,
-      "DSP_NOT_INCLUDED": 1
+      "DUPLICATE_INTERACTIONS": 62148
     }
   },
   "indexes": [
@@ -112,28 +88,28 @@
   ],
   "outputs": {
     "db": {
-      "path": "packages/core/assets/takepill.db",
-      "bytes": 23068672,
-      "sha256": "93a036b7bcffe82748d6320e5deb851a596afc2f1189f43b412c611d4ecf5594"
+      "path": "takepill.db",
+      "bytes": 23322624,
+      "sha256": "0b65d5e9842e92296784b447e40140d8dc1d6da3ef7f8c65e0875c4865e203dc"
     },
     "gz": {
-      "path": "packages/core/assets/takepill.db.gz",
-      "bytes": 6008115,
-      "sha256": "80c14d7130dac5ebd86b242cacf64ea3cb1e82eb2d20cb52b98dd9f4794bd941",
+      "path": "takepill.db.gz",
+      "bytes": 6389894,
+      "sha256": "318b45d6cb5aa39a61161bd95faf4a0be29503bc634ffc42798d7f999f10966a",
       "gzipLevel": 9,
       "maxBytesBudget": 10485760
     }
   },
   "coverageAndGaps": {
     "covered": [
-      "DDInter 2.0 药物相互作用记录（A/B/D/H/L/P/R/V 分类）",
-      "iDISK 2.0 膳食补充剂实体（DSI.csv）与药物关系（dsi_d.csv）"
+      "DDInter 2.0 药物相互作用记录（A/B/D/H/L/P/R/V 分类）"
     ],
     "knownGaps": [
       "仅收录已知相互作用；相互作用表空查询不能证明安全，统一保持 UNKNOWN",
       "未收录未在 DDInter/iDISK 中映射的商品名、中成药与冷门草药",
-      "未捆绑体积过大的 DSP.csv 商业补充剂标签库",
-      "DDInter 按 CC BY-NC-SA 4.0 使用，不可直接用于未获授权的商业分发"
+      "DDInter 按 CC BY-NC-SA 4.0 使用，不可直接用于未获授权的商业分发",
+      "不含 iDISK 2.0 膳食补充剂库；如需补齐保健品交互，可在本机运行 pnpm run db:add-idisk 自行接入（仅限本机自用）"
     ]
-  }
+  },
+  "manifestSha256": "ee554e3f938d6844867318ff828c1799a3b1153ed2ddf65a8ef858d47446ac16"
 }

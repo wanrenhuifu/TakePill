@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "tsx src/index.ts",
+    "build:public": "tsx src/index.ts --public --overwrite",
+    "upgrade:idisk": "tsx src/index.ts --upgrade-idisk --overwrite",
     "verify": "tsx src/verify.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"

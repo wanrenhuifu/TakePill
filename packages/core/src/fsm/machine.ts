@@ -69,10 +69,18 @@ export class MedicationSafetyMachine {
     return this.emit({ phase: 'EXTRACTION_AND_CONFIRMATION', status: 'AWAITING_CONFIRMATION', card });
   }
   public confirm(input: ConfirmedMedication): FsmState {
+    return this.confirmBatch([input]);
+  }
+  /** Confirms 1..N candidate medications in one turn (e.g. comparing two newly bought boxes against each other and the cabinet). */
+  public confirmBatch(inputs: readonly ConfirmedMedication[], options?: { readonly allowLimitedReview?: boolean }): FsmState {
     this.requireTransition('EXTRACTION_AND_CONFIRMATION', 'AWAITING_CONFIRMATION', 'confirm');
-    const medication = ConfirmedMedicationSchema.parse(input);
-    if (this.state.status !== 'AWAITING_CONFIRMATION' || this.state.card.id !== medication.confirmation.cardId) throw new Error('确认卡与本轮不匹配');
-    return this.emit({ phase: 'SLOT_FILLING', status: 'RUNNING', confirmedMedications: [medication] });
+    if (inputs.length === 0) throw new Error('至少需要确认 1 项药品');
+    const medications = inputs.map((item) => ConfirmedMedicationSchema.parse(item));
+    if (this.state.status !== 'AWAITING_CONFIRMATION' || medications.some((m) => m.confirmation.cardId !== (this.state.status === 'AWAITING_CONFIRMATION' ? this.state.card.id : ''))) {
+      throw new Error('确认卡与本轮不匹配');
+    }
+    if (options?.allowLimitedReview) this.limitedReview = true;
+    return this.emit({ phase: 'SLOT_FILLING', status: 'RUNNING', confirmedMedications: medications });
   }
   public askClarification(questions: readonly { id: string; prompt: string; options: readonly string[] }[]): FsmState {
     this.requireTransition('SLOT_FILLING', 'RUNNING', 'askClarification');

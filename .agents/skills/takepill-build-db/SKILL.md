@@ -32,38 +32,26 @@ description: 处理 TakePill 首次打开初始化（检查依赖、构建本地
 
 当用户说“帮我下载 iDISK 补充剂数据”“补齐保健品/红曲米数据”或药库缺少 iDISK 时，严格按以下步骤执行：
 
-1. **先核对现状与前提**：
+1. **先核对现状**：
    - 先调 `takepill_status` 查看当前 `dbPath` 与药库版本/覆盖情况。
-   - **前提说明**：当前 `scripts/build-db` 为**全量重打**，需同时具备 **8 份 DDInter CSV + 2 份 iDISK CSV** 并在本目录通过 `pnpm` 执行构建（暂不支持脱离原始 DDInter CSV 单独增量塞入 2 份 iDISK CSV）。
+   - **免重下 DDInter**：仓库自带已校验的纯 DDInter 2.0 公共库（`packages/core/assets/takepill.db.gz`）；`pnpm run db:add-idisk` 只需下载 2 份 iDISK CSV 即可增量合入本机 `takepill.local.*`，无需 8 份 DDInter 原始 CSV。
 2. **先提示条款并等用户明确同意（严禁跳过）**：
    - 用大白话向用户说明：
      - iDISK 2.0 上游地址：`https://github.com/houyurain/iDISK2.0`（所需文件为 `DSI.csv` 与 `dsi_d.csv`，**不要**下载体积过大的 `DSP.csv`）。
      - 其中包含 MSKCC 等第三方受版权保护的说明文字，项目不替用户打包分发，也不能替用户作法律背书。
-     - 拼出来的混合药库**只能留在用户自己电脑上使用**，切勿上传到公开 GitHub 或打包发给别人。
+     - 拼出来的 `takepill.local.*` 混合药库已被 `.gitignore` 保护，**只能留在用户自己电脑上使用**，切勿上传到公开 GitHub 或打包发给别人。
    - **停下来等待用户本轮明确回复“同意”**。未获明确同意前，**严禁**发起下载或写入 `fixtures/`。
-3. **获同意后从官方上游获取文件**：
-   - 仅从上述官方地址查找并下载 `DSI.csv` 与 `dsi_d.csv`；若本机同时缺少 8 份 DDInter CSV，同样先提示 `https://ddinter2.scbdd.com/terms/` 与 CC BY-NC-SA 4.0，获同意后再从 `https://ddinter2.scbdd.com/` 获取。
-   - **严禁绕过任何条款确认弹窗、登录、权限限制或验证码**。若上游页面需要人工勾选同意，或当前宿主没有网络权限，直接把官方链接和目标存放路径发给用户，请用户手动下载放入：
+3. **获同意后一键下载并增量合入**：
+   - 首选在项目根目录运行一键命令（交互式确认可去掉 `--yes`）：
+     ```bash
+     pnpm run db:add-idisk
+     ```
+     脚本会自动从官方 Google Drive 目录下载 `DSI.csv` 与 `dsi_d.csv`、校验 CSV 表头、调用 `upgrade:idisk` 合入 `packages/core/assets/takepill.local.{db,db.gz,manifest.json}` 并同步各端已有资源目录。若需撤销并恢复公共 DDInter 2.0 库，运行 `pnpm run db:remove-idisk`。
+   - **严禁绕过任何条款确认弹窗、登录、权限限制或验证码**。若网络受限导致自动下载失败，脚本会打印官方目录链接与存放路径，请用户手动放入：
      - `fixtures/idisk/DSI.csv`
      - `fixtures/idisk/dsi_d.csv`
-     - `fixtures/ddinter/ddinter_downloads_code_{A,B,D,H,L,P,R,V}.csv`
-4. **核对文件、绝不提交 Git，并记录真实下载日期**：
-   - 确认上述 10 个 CSV 均已存在，且未被 Git 跟踪（原始 CSV 不得提交到仓库）。
-   - **不要**用文件修改时间（mtime）冒充下载或发布日期。若确认为当天刚从上游下载，可用 `YYYY-MM-DD` 的 **UTC 日期**（避免因本地时区快于 UTC 导致校验报错“晚于构建时间”）传入环境变量 `TAKEPILL_IDISK_DATE` / `TAKEPILL_DDINTER_DATE`；日期不确定时留空即可。
-5. **隔离构建、校验并切换药库**：
-   - 先打到全新隔离目录（**勿在未留备份前覆盖已有药库**）：
-     - macOS / Linux（按需填入真实 UTC 下载日期，不确定则去掉两个环境变量）：
-       ```bash
-       TAKEPILL_DDINTER_DATE=YYYY-MM-DD TAKEPILL_IDISK_DATE=YYYY-MM-DD \
-         pnpm --filter @takepill/build-db run build /tmp/takepill-new/takepill.db
-       pnpm --filter @takepill/build-db run verify /tmp/takepill-new/takepill.db
-       ```
-     - Windows PowerShell（按需设置环境变量，不确定则省略前两行）：
-       ```powershell
-       $env:TAKEPILL_DDINTER_DATE = "YYYY-MM-DD"
-       $env:TAKEPILL_IDISK_DATE = "YYYY-MM-DD"
-       pnpm --filter @takepill/build-db run build D:/Temp/takepill-new/takepill.db
-       pnpm --filter @takepill/build-db run verify D:/Temp/takepill-new/takepill.db
-       ```
-   - 校验通过并提醒用户备份旧药库后，可将新的 `takepill.db.gz` 与同名 `takepill.manifest.json` 置于本机选定目录（并通过环境变量 `TAKEPILL_DB_PATH` 指向它，或在用户明确确认保留备份后再替换 `packages/core/assets/` 中的本地三件套；**提醒用户切勿将混合药库推送到公开仓库**）。
-   - 最后运行 `node scripts/takepill-tool.mjs takepill_status` 确认 `status: "ready"` 与新版本号。
+     后重跑 `pnpm run db:add-idisk`（自动复用本地文件并完成校验合入）。
+4. **校验状态并汇报**：
+   - 确认 `fixtures/idisk/` 与 `packages/core/assets/takepill.local.*` 未被 Git 跟踪。
+   - 最后运行 `node scripts/takepill-tool.mjs takepill_status` 确认 `status: "ready"`、新版本号与 iDISK 来源已生效。
+   - 如确需从全部 10 份原始 CSV 全量重打隔离库，仍可使用 `pnpm --filter @takepill/build-db run build <隔离输出路径>` 与 `verify`。

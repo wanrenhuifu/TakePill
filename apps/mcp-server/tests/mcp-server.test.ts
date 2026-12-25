@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { execFile as execFileCallback } from 'node:child_process';
 import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,8 +18,17 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(packageRoot, '../..');
 const distDir = resolve(packageRoot, 'dist');
 const serverBin = resolve(distDir, 'server.mjs');
-const dbGzPath = resolve(repoRoot, 'packages/core/assets/takepill.db.gz');
-const manifestPath = resolve(repoRoot, 'packages/core/assets/takepill.manifest.json');
+const localDbGzPath = resolve(repoRoot, 'packages/core/assets/takepill.local.db.gz');
+const localManifestPath = resolve(repoRoot, 'packages/core/assets/takepill.local.manifest.json');
+const useLocalDb = existsSync(localDbGzPath) && existsSync(localManifestPath);
+const dbGzPath = useLocalDb ? localDbGzPath : resolve(repoRoot, 'packages/core/assets/takepill.db.gz');
+const manifestPath = useLocalDb ? localManifestPath : resolve(repoRoot, 'packages/core/assets/takepill.manifest.json');
+const activeManifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+  databaseVersion: string;
+  sources: Array<{ id: string }>;
+};
+const expectedDbVersion = activeManifest.databaseVersion;
+const hasIdisk = activeManifest.sources.some((source) => source.id === 'IDISK');
 const takepillToolPath = resolve(repoRoot, 'scripts/takepill-tool.mjs');
 const checkWorkshopPath = resolve(repoRoot, 'scripts/check-workshop.mjs');
 
@@ -96,9 +106,9 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
         summaryView: { configured: boolean; path: string | null; exists: boolean };
         disclaimer: string;
       }>(await conn.client.callTool({ name: 'takepill_status', arguments: {} }));
-      expect(status.ruleVersion).toBe('2026.12-m1b.2');
+      expect(status.ruleVersion).toBe('2026.12-v5.0');
       expect(status.database.status).toBe('ready');
-      expect(status.database.metadata?.databaseVersion).toBe('db-v2-a3f05ef4f97f');
+      expect(status.database.metadata?.databaseVersion).toBe(expectedDbVersion);
       expect(resolve(status.workspace.path)).toBe(resolve(repoRoot, '家庭药箱', 'workspace.json'));
       expect(status.summaryView.configured).toBe(true);
       expect(resolve(status.summaryView.path ?? '')).toBe(resolve(repoRoot, '家庭药箱', '全家药箱总览.md'));
@@ -113,7 +123,7 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
       const statin = parseToolJson<{ state: { analysis?: { report: { overallRisk: string } } } }>(
         await conn.client.callTool({ name: 'takepill_run_demo', arguments: { scenarioId: 'statin-red-yeast' } }),
       );
-      expect(statin.state.analysis?.report.overallRisk).toBe('MODERATE');
+      expect(statin.state.analysis?.report.overallRisk).toBe(hasIdisk ? 'MODERATE' : 'UNKNOWN');
 
       const unknown = parseToolJson<{ state: { analysis?: { report: { overallRisk: string } } } }>(
         await conn.client.callTool({ name: 'takepill_run_demo', arguments: { scenarioId: 'unknown-herb' } }),
@@ -206,8 +216,8 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
           arguments: { profileId: 'member-1', profile, cabinet, calculatedAt: '2026-12-18T00:00:00Z' },
         }),
       );
-      expect(auditWithMd.markdown).toContain('2026.12-m1b.2');
-      expect(auditWithMd.markdown).toContain('db-v2-a3f05ef4f97f');
+      expect(auditWithMd.markdown).toContain('2026.12-v5.0');
+      expect(auditWithMd.markdown).toContain(expectedDbVersion);
       expect(auditWithMd.markdown).toContain('免责声明：未知不是安全。');
 
       const handoff = parseToolJson<{ snapshot: { excludedFields: string[] }; markdown: string }>(
@@ -518,7 +528,10 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
         }));
 
         expect(mcpAudit.report.overallRisk).toBe(coreAudit.report.overallRisk);
-        expect(mcpAudit.report.overallRisk).toBe(testCase.expectedLevel);
+        const expectedLevel = !hasIdisk && testCase.id === 'supplement-red-yeast-atorvastatin'
+          ? 'UNKNOWN'
+          : testCase.expectedLevel;
+        expect(mcpAudit.report.overallRisk).toBe(expectedLevel);
         expect(mcpAudit.report.findings.map((f) => f.assessment.level)).toEqual(
           coreAudit.report.findings.map((f) => f.assessment.level),
         );
@@ -695,7 +708,7 @@ describe('@takepill/mcp-server stdio protocol and safety gates', () => {
     const badManifest = await loadVerifiedDatabase({ cliDbPath: copyGz, moduleDir: distDir });
     expect(badManifest.status).toBe('unavailable');
     if (badManifest.status === 'unavailable') {
-      expect(badManifest.reason).toContain('完整性校验失败');
+      expect(badManifest.reason).toMatch(/manifestSha256 校验和不匹配|完整性校验失败/);
     }
 
     // 3. TAKEPILL_DATA_DIR disables workshop auto-discovery

@@ -215,16 +215,16 @@ export function evaluateProfileRules(
     if (!keys.length) continue;
     if (allergens.size) {
       // Match whole confirmed names only, never a product, drug class, substring or bare RxCUI.
-      const matches = new Set<string>();
+      const matches = new Map<string, string>();
       for (const { inn, labelName } of item.ingredients) {
-        for (const name of [inn, labelName]) {
+        for (const name of [labelName, inn]) {
           if (!name) continue;
           const key = historyNameKey(name);
-          if (allergens.has(key)) matches.add(key);
+          if (allergens.has(key) && !matches.has(key)) matches.set(key, normalizeName(name));
         }
       }
       if (matches.size) {
-        const names = [...matches].join('、');
+        const names = [...matches.values()].join('、');
         const evidenceId = addEvidence('已报告过敏史与成分重合',
           `成员自报过敏史与已确认的活性成分名称归一化后完全匹配：${names}。仅核对名称，不判定过敏反应的严重程度。`,
           'LOCAL_RULE:ALLERGY_INGREDIENT_MATCH');

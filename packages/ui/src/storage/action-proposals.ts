@@ -183,7 +183,8 @@ function applyItemEdit(item: CabinetItem, edit: Extract<ItemEdit, { type: 'updat
   }
   const frequency = edit.dosesPerDay === undefined ? item.frequency : edit.dosesPerDay === null
     ? { kind: 'UNKNOWN' } : { kind: 'DAILY', dosesPerDay: edit.dosesPerDay };
-  return CabinetItemSchema.parse({ ...item, ingredients, frequency });
+  const expiryDate = edit.expiryDate === undefined ? item.expiryDate : edit.expiryDate;
+  return CabinetItemSchema.parse({ ...item, ingredients, frequency, ...(expiryDate !== undefined ? { expiryDate } : {}) });
 }
 
 function checkSchedule(profile: FamilyProfile, cabinet: CabinetItem[], schedule: CalendarSchedule, reader?: DatabaseReader | null) {
@@ -261,6 +262,7 @@ export async function executeProposal(record: ProposalRecord, editedBatch: Actio
         case 'add_cabinet_item': {
           const item = CabinetItemSchema.parse({ ...action.medication,
             source: action.source ?? 'UNKNOWN', specification: action.specification, route: action.route, confidence: action.confidence,
+            ...(action.expiryDate !== undefined ? { expiryDate: action.expiryDate } : {}),
             updatedAt: executedAt, id: `item-${crypto.randomUUID()}`, profileId: member.profile.id,
             ...(action.usageNote === null ? {} : { usageNote: action.usageNote }),
             confirmation: { cardId: `proposal-${batch.batchId}-${action.actionId}`, confirmedBy: 'USER', confirmedAt: executedAt } });

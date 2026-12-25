@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FamilyProfileSchema } from './identity';
-import { DoseSchema, ExtractionDraftSchema } from './medication';
+import { DateOnlySchema, DoseSchema, ExtractionDraftSchema } from './medication';
 
 const id = z.string().trim().regex(/^[\w-]{1,80}$/);
 const text = z.string().trim().min(1).max(500);
@@ -23,8 +23,8 @@ export type CalendarSchedule = z.infer<typeof CalendarScheduleSchema>;
 export const ActionProposalSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...actionFields, type: z.literal('upsert_profile'), mode: z.enum(['create', 'update']), profile: profile.partial() }),
   z.strictObject({ ...actionFields, type: z.literal('add_cabinet_item'), member: ProposalMemberSchema, medication: ExtractionDraftSchema, source: z.enum(['MANUAL', 'IMAGE', 'UNKNOWN']).optional(),
-    specification: text.optional(), route: text.optional(), confidence: z.number().min(0).max(1).optional(), usageNote: text.nullable() }),
-  z.strictObject({ ...actionFields, type: z.literal('update_cabinet_item'), member: ProposalMemberSchema, target, dose: DoseSchema.nullable().optional(), dosesPerDay: z.number().positive().nullable().optional(), ingredient: text.optional() }).refine(value => value.dose !== undefined || value.dosesPerDay !== undefined, '请给出要修改的剂量或频次'),
+    specification: text.optional(), route: text.optional(), confidence: z.number().min(0).max(1).optional(), expiryDate: DateOnlySchema.nullable().optional(), usageNote: text.nullable() }),
+  z.strictObject({ ...actionFields, type: z.literal('update_cabinet_item'), member: ProposalMemberSchema, target, dose: DoseSchema.nullable().optional(), dosesPerDay: z.number().positive().nullable().optional(), expiryDate: DateOnlySchema.nullable().optional(), ingredient: text.optional() }).refine(value => value.dose !== undefined || value.dosesPerDay !== undefined || value.expiryDate !== undefined, '请给出要修改的剂量、频次或有效期'),
   z.strictObject({ ...actionFields, type: z.literal('remove_cabinet_item'), member: ProposalMemberSchema, target }),
   z.strictObject({ ...actionFields, type: z.literal('export_ics_schedule'), member: ProposalMemberSchema, schedule: CalendarScheduleSchema.partial() }),
 ]);

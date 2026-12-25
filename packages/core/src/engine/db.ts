@@ -63,8 +63,11 @@ export async function openDatabase(storage: StorageAdapter, loadSqlJs: SqlJsLoad
   return new SqlJsDatabaseReader(db);
 }
 
+import { expandLookupCandidates } from './normalize';
+
 class SqlJsDatabaseReader implements DatabaseReader {
   private findDrugsStmt: Statement | null | undefined;
+  private findAliasStmt: Statement | null | undefined;
   private findInteractionsStmt: Statement | null | undefined;
 
   public constructor(private readonly db: Database) {}
@@ -81,6 +84,23 @@ class SqlJsDatabaseReader implements DatabaseReader {
     return this.findDrugsStmt;
   }
 
+  private getAliasStmt(): Statement | null {
+    if (this.findAliasStmt !== undefined) return this.findAliasStmt;
+    if (typeof this.db.prepare !== 'function' || typeof this.db.exec !== 'function') {
+      this.findAliasStmt = null;
+      return null;
+    }
+    const exists = this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drug_aliases' LIMIT 1")[0];
+    if (!exists || !exists.values.length) {
+      this.findAliasStmt = null;
+      return null;
+    }
+    this.findAliasStmt = this.db.prepare(
+      'SELECT canonical_inn FROM drug_aliases WHERE alias = ? LIMIT 1',
+    );
+    return this.findAliasStmt;
+  }
+
   private getInteractionsStmt(): Statement | null {
     if (this.findInteractionsStmt !== undefined) return this.findInteractionsStmt;
     if (typeof this.db.prepare !== 'function') {
@@ -93,8 +113,8 @@ class SqlJsDatabaseReader implements DatabaseReader {
     return this.findInteractionsStmt;
   }
 
-  public findDrugsByName(name: string): readonly DatabaseDrug[] {
-    const normalized = normalizeName(name);
+  private lookupExactDrugs(normalized: string): readonly DatabaseDrug[] {
+    if (!normalized) return [];
     const stmt = this.getDrugsStmt();
     if (stmt) {
       const rows: DatabaseDrug[] = [];
@@ -123,6 +143,40 @@ class SqlJsDatabaseReader implements DatabaseReader {
     return result.values.map((row) => ({
       id: Number(row[0]), source: String(row[1]), sourceId: String(row[2]), name: String(row[3]), normalizedName: String(row[4]),
     }));
+  }
+
+  private lookupAliasCanonical(normalized: string): string | null {
+    if (!normalized) return null;
+    const stmt = this.getAliasStmt();
+    if (!stmt) return null;
+    try {
+      stmt.bind([normalized]);
+      if (stmt.step()) {
+        const row = stmt.get();
+        return row[0] ? String(row[0]) : null;
+      }
+    } finally {
+      stmt.reset();
+    }
+    return null;
+  }
+
+  public findDrugsByName(name: string): readonly DatabaseDrug[] {
+    const candidates = expandLookupCandidates(name);
+    if (!candidates.length) return [];
+    // Tier 1 & 2: exact match against normalized input, curated CN/USAN alias, and salt-stripped forms
+    for (const candidate of candidates) {
+      const rows = this.lookupExactDrugs(candidate);
+      if (rows.length > 0) return rows;
+    }
+    // Tier 3 & 4: cross-validated SQLite drug_aliases table (NMPA + TTD + curated)
+    for (const candidate of candidates) {
+      const canonical = this.lookupAliasCanonical(candidate);
+      if (!canonical) continue;
+      const rows = this.lookupExactDrugs(canonical);
+      if (rows.length > 0) return rows;
+    }
+    return [];
   }
 
   public findInteractions(drugAId: number, drugBId: number): readonly DatabaseInteraction[] {
@@ -183,13 +237,11 @@ class SqlJsDatabaseReader implements DatabaseReader {
 
   public close(): void {
     try { this.findDrugsStmt?.free(); } catch { /* ignore on double close */ }
+    try { this.findAliasStmt?.free(); } catch { /* ignore on double close */ }
     try { this.findInteractionsStmt?.free(); } catch { /* ignore on double close */ }
     this.findDrugsStmt = undefined;
+    this.findAliasStmt = undefined;
     this.findInteractionsStmt = undefined;
     this.db.close();
   }
-}
-
-function normalizeName(value: string): string {
-  return value.normalize('NFKC').trim().toLocaleLowerCase().replace(/[\s_]+/g, ' ');
 }

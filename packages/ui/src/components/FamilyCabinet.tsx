@@ -98,6 +98,19 @@ export function getCourseStatusOnDate(item: CabinetItem, dateStr: string): Cours
   return { active: true, phase: 'LONG_TERM' };
 }
 
+export type ExpiryStatus =
+  | { state: 'EXPIRED'; daysOver: number; label: string }
+  | { state: 'SOON'; daysLeft: number; label: string }
+  | { state: 'OK'; daysLeft: number; label: string };
+
+export function getExpiryStatus(expiryDate: string | null | undefined, todayStr: string): ExpiryStatus | null {
+  if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return null;
+  const diff = daysBetween(todayStr, expiryDate);
+  if (diff < 0) return { state: 'EXPIRED', daysOver: -diff, label: `已过期 ${-diff} 天` };
+  if (diff <= 30) return { state: 'SOON', daysLeft: diff, label: diff === 0 ? '今天到期' : `剩 ${diff} 天到期` };
+  return { state: 'OK', daysLeft: diff, label: `有效期至 ${expiryDate}` };
+}
+
 export function formatCourseBadge(status: CourseStatus): string {
   if (status.phase === 'STOPPED') return '已停用';
   if (status.phase === 'UPCOMING') {
@@ -358,6 +371,16 @@ export function FamilyCabinet({
     || scheduledBuckets.unscheduled.length > 0;
   const versions = analysis ? ('versions' in analysis ? analysis.versions : analysis.report.versions) : undefined;
   const calculatedAt = analysis ? new Date(analysis.report.calculatedAt).toLocaleString('zh-CN', { hour12: false }) : null;
+  const expirySummary = useMemo(() => {
+    const expired: string[] = [];
+    const soon: string[] = [];
+    for (const item of activeItems) {
+      const st = getExpiryStatus(item.expiryDate, todayStr);
+      if (st?.state === 'EXPIRED') expired.push(formatMedicationDisplayName(item));
+      else if (st?.state === 'SOON') soon.push(`${formatMedicationDisplayName(item)}（${st.label}）`);
+    }
+    return { expired, soon };
+  }, [activeItems, todayStr]);
 
   if (cabinet.length === 0) {
     return (
@@ -459,6 +482,24 @@ export function FamilyCabinet({
             </div>
           </section>
         )
+      )}
+
+      {(expirySummary.expired.length > 0 || expirySummary.soon.length > 0) && (
+        <section
+          className="cabinet-expiry-banner"
+          data-level={expirySummary.expired.length > 0 ? 'EXPIRED' : 'SOON'}
+          aria-label="药箱有效期提醒"
+        >
+          <ShieldAlert size={16} aria-hidden="true" />
+          <div className="cabinet-expiry-copy">
+            {expirySummary.expired.length > 0 && (
+              <span><strong>已过期（请勿服用）：</strong>{expirySummary.expired.join('、')}</span>
+            )}
+            {expirySummary.soon.length > 0 && (
+              <span><strong>30 天内临期：</strong>{expirySummary.soon.join('、')}</span>
+            )}
+          </div>
+        </section>
       )}
 
       <div className="cabinet-view-tabs" role="tablist" aria-label="药箱视图切换">
@@ -665,6 +706,10 @@ export function FamilyCabinet({
                           <span className="meal-tag">{MEAL_TIMING_LABELS[item.regimen.mealTiming]}</span>
                         )}
                         <span className="course-tag">{formatCourseBadge(status)}</span>
+                        {(() => {
+                          const exp = getExpiryStatus(item.expiryDate, todayStr);
+                          return exp ? <span className={`expiry-tag expiry-tag-${exp.state.toLowerCase()}`}>{exp.label}</span> : null;
+                        })()}
                         {itemRisk && <RiskBadge level={itemRisk} />}
                       </div>
                       <p className="schedule-meta">

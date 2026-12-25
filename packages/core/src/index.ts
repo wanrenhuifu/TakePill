@@ -1,6 +1,7 @@
 export * from './types';
 export * from './engine/db';
 export * from './engine/dose';
+export * from './engine/cn-drug-dictionary';
 export * from './engine/normalize';
 export * from './engine/conflict';
 export * from './engine/quick-check';

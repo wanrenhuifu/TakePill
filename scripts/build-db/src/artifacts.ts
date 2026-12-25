@@ -1,5 +1,6 @@
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +10,12 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 export const DDINTER_DIR = join(ROOT, 'fixtures/ddinter');
 export const IDISK_DIR = join(ROOT, 'fixtures/idisk');
 export const DEFAULT_OUTPUT = join(ROOT, 'packages/core/assets/takepill.db');
+export const LOCAL_OUTPUT = join(ROOT, 'packages/core/assets/takepill.local.db');
 /** Web 端只分发压缩后的只读药库，未压缩 .db 仅供 Node 测试与评测使用。 */
 export const MAX_GZ_BYTES = 10 * 1024 * 1024;
 export const GZIP_LEVEL = zlibConstants.Z_BEST_COMPRESSION;
 export const SCHEMA_VERSION = '2';
-export const CLEANING_SCRIPT_VERSION = 'build-db@2.1.0';
+export const CLEANING_SCRIPT_VERSION = 'build-db@2.2.0';
 export const REQUIRED_INDEXES = [
   'idx_drugs_name',
   'idx_drugs_source_id',
@@ -43,7 +45,7 @@ export interface ManifestSourceRecord {
 
 export interface DatabaseManifest {
   readonly manifestVersion: 1 | 2;
-  readonly distribution?: 'LOCAL_ONLY';
+  readonly distribution?: 'LOCAL_ONLY' | 'NONCOMMERCIAL_DDINTER_ONLY';
   readonly schemaVersion: string;
   readonly databaseVersion: string;
   readonly cleaningScriptVersion: string;
@@ -70,6 +72,14 @@ export interface DatabaseManifest {
 
 export function manifestPathFor(dbPath: string): string {
   return dbPath.endsWith('.db') ? `${dbPath.slice(0, -3)}.manifest.json` : `${dbPath}.manifest.json`;
+}
+
+/** 优先选用本机一键升级生成的 takepill.local.*（含 iDISK），否则回退到随仓提供的纯 DDInter 公共库。 */
+export function resolvePreferredDbPath(): string {
+  if (existsSync(`${LOCAL_OUTPUT}.gz`) && existsSync(manifestPathFor(LOCAL_OUTPUT))) {
+    return LOCAL_OUTPUT;
+  }
+  return DEFAULT_OUTPUT;
 }
 
 export function sha256Hex(data: Uint8Array): string {
@@ -133,6 +143,38 @@ export function sourcesFor(ddinterInputs: readonly ManifestInputFile[], dsiInput
 
 }
 
+export function ddinterOnlySourcesFor(
+  ddinterInputs: readonly ManifestInputFile[],
+  ddinterDate: string | null,
+): ManifestSourceRecord[] {
+  return [
+    {
+      id: 'DDINTER',
+      name: 'DDInter 2.0 (Drug-Drug Interaction Database)',
+      version: '2.0',
+      publishedOrDownloadedAt: ddinterDate,
+      dateStatus: ddinterDate ? 'MAINTAINER_REPORTED' : 'UNKNOWN',
+      license: 'CC BY-NC-SA 4.0',
+      commercialUseAllowed: false,
+      attribution: '中南大学湘雅药学院 DDInter 2.0 (https://ddinter2.scbdd.com/)',
+      modifications: '抽取 8 个 ATC 分类 CSV 中的药物编号、名称与相互作用分级（Major/Moderate/Minor/Unknown），按范式化结构写入 drugs 与 interactions 表并打包为 SQLite/GZIP。',
+      inputFiles: ddinterInputs,
+    },
+  ];
+}
+
+export const publicCoverageAndGaps = {
+  covered: [
+    'DDInter 2.0 药物相互作用记录（A/B/D/H/L/P/R/V 分类）',
+  ],
+  knownGaps: [
+    '仅收录已知相互作用；相互作用表空查询不能证明安全，统一保持 UNKNOWN',
+    '未收录未在 DDInter/iDISK 中映射的商品名、中成药与冷门草药',
+    'DDInter 按 CC BY-NC-SA 4.0 使用，不可直接用于未获授权的商业分发',
+    '不含 iDISK 2.0 膳食补充剂库；如需补齐保健品交互，可在本机运行 pnpm run db:add-idisk 自行接入（仅限本机自用）',
+  ],
+};
+
 export const coverageAndGaps = {
   covered: [
     'DDInter 2.0 药物相互作用记录（A/B/D/H/L/P/R/V 分类）',
@@ -150,6 +192,7 @@ export const coverageAndGaps = {
 // Only the existing local v1 snapshot is grandfathered. Its mtime-derived dates are NOT provenance.
 const LEGACY_DIGEST = '16972a66c5424719db95d48a5e318872822366ad5c59c9a46b8f2056dbafb8f4';
 export const LOCAL_WARNING = 'LOCAL_ONLY：DDInter 非商业限制，iDISK 第三方授权未核清，不得公开或商业分发。';
+export const PUBLIC_NONCOMMERCIAL_NOTICE = 'NONCOMMERCIAL_DDINTER_ONLY：基于 DDInter 2.0（CC BY-NC-SA 4.0）与中文别名表，不含 iDISK 第三方补充剂数据；限非商业使用。';
 
 export function validateDates(builtAt: string, dates: readonly (string | null)[]): void {
   ok(typeof builtAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(builtAt) &&
@@ -177,19 +220,32 @@ export function parseManifest(raw: string, dbPath: string): DatabaseManifest {
   // Detect accidental changes to non-SQL metadata too. This checksum is not a publisher signature.
   const { manifestSha256, ...payload } = m;
   equal(manifestSha256, sha256Hex(Buffer.from(JSON.stringify(payload))), 'manifest SHA-256 不匹配');
-  equal(m.distribution, 'LOCAL_ONLY', '混合药库不能声明公开分发');
+  ok(m.distribution === 'LOCAL_ONLY' || m.distribution === 'NONCOMMERCIAL_DDINTER_ONLY', '药库 distribution 声明不支持');
   equal(m.schemaVersion, SCHEMA_VERSION);
   equal(m.cleaningScriptVersion, CLEANING_SCRIPT_VERSION);
   deepStrictEqual(m.indexes, REQUIRED_INDEXES, 'manifest 索引不匹配');
-  deepStrictEqual(m.coverageAndGaps, coverageAndGaps, 'manifest 覆盖与缺口不匹配');
-  const [dd, idisk] = m.sources;
-  ok(dd && idisk && m.sources.length === 2, '来源不完整');
-  const dates = [dd.publishedOrDownloadedAt, idisk.publishedOrDownloadedAt] as const;
-  validateDates(m.builtAt, dates);
-  const files = [...dd.inputFiles, ...idisk.inputFiles];
-  deepStrictEqual(files.map((f) => f.path), [...ddinterPaths, dsiPath, dsiDPath].map((p) => relative(ROOT, p).replaceAll('\\', '/')), '输入路径不匹配');
-  deepStrictEqual(m.sources, sourcesFor(files.slice(0, -2), files.at(-2)!, files.at(-1)!, dates), '来源或许可不匹配');
-  equal(m.databaseVersion, databaseVersionFor(files, CLEANING_SCRIPT_VERSION), '输入摘要与数据库版本不匹配');
+  const isPublic = m.distribution === 'NONCOMMERCIAL_DDINTER_ONLY';
+  deepStrictEqual(m.coverageAndGaps, isPublic ? publicCoverageAndGaps : coverageAndGaps, 'manifest 覆盖与缺口不匹配');
+  let files: ManifestInputFile[];
+  if (isPublic) {
+    const [dd] = m.sources;
+    ok(dd && m.sources.length === 1 && dd.id === 'DDINTER', '公共版来源不完整');
+    const dates = [dd.publishedOrDownloadedAt] as const;
+    validateDates(m.builtAt, dates);
+    files = [...dd.inputFiles];
+    deepStrictEqual(files.map((f) => f.path), ddinterPaths.map((p) => relative(ROOT, p).replaceAll('\\', '/')), '输入路径不匹配');
+    deepStrictEqual(m.sources, ddinterOnlySourcesFor(files, dates[0]), '来源或许可不匹配');
+    equal(m.databaseVersion, databaseVersionFor(files, CLEANING_SCRIPT_VERSION), '输入摘要与数据库版本不匹配');
+  } else {
+    const [dd, idisk] = m.sources;
+    ok(dd && idisk && m.sources.length === 2, '来源不完整');
+    const dates = [dd.publishedOrDownloadedAt, idisk.publishedOrDownloadedAt] as const;
+    validateDates(m.builtAt, dates);
+    files = [...dd.inputFiles, ...idisk.inputFiles];
+    deepStrictEqual(files.map((f) => f.path), [...ddinterPaths, dsiPath, dsiDPath].map((p) => relative(ROOT, p).replaceAll('\\', '/')), '输入路径不匹配');
+    deepStrictEqual(m.sources, sourcesFor(files.slice(0, -2), files.at(-2)!, files.at(-1)!, dates), '来源或许可不匹配');
+    equal(m.databaseVersion, databaseVersionFor(files, CLEANING_SCRIPT_VERSION), '输入摘要与数据库版本不匹配');
+  }
   const { db, gz } = m.outputs;
   for (const file of [...files, db, gz]) {
     ok(typeof file.sha256 === 'string' && /^[0-9a-f]{64}$/.test(file.sha256), '缺少有效 SHA-256');
@@ -201,10 +257,17 @@ export function parseManifest(raw: string, dbPath: string): DatabaseManifest {
   equal(gz.maxBytesBudget, MAX_GZ_BYTES);
   assertGzBudget(gz.bytes);
   const c = m.counts;
-  equal(checkCounts(c.sourceDrugCounts, ['DDINTER', 'IDISK_DSI', 'IDISK_D'], 1), c.drugs);
-  equal(checkCounts(c.sourceInteractionCounts, ['DDINTER', 'IDISK'], 1), c.interactions);
-  equal(checkCounts(c.severityCounts, ['MAJOR', 'MODERATE', 'MINOR', 'UNKNOWN'], 1), c.interactions);
-  checkCounts(c.skippedRecords, ['DSI_MISSING_NAME', 'DUPLICATE_INTERACTIONS'], 0);
+  if (isPublic) {
+    equal(checkCounts(c.sourceDrugCounts, ['DDINTER'], 1), c.drugs);
+    equal(checkCounts(c.sourceInteractionCounts, ['DDINTER'], 1), c.interactions);
+    equal(checkCounts(c.severityCounts, ['MAJOR', 'MODERATE', 'MINOR', 'UNKNOWN'], 1), c.interactions);
+    checkCounts(c.skippedRecords, ['DUPLICATE_INTERACTIONS'], 0);
+  } else {
+    equal(checkCounts(c.sourceDrugCounts, ['DDINTER', 'IDISK_DSI', 'IDISK_D'], 1), c.drugs);
+    equal(checkCounts(c.sourceInteractionCounts, ['DDINTER', 'IDISK'], 1), c.interactions);
+    equal(checkCounts(c.severityCounts, ['MAJOR', 'MODERATE', 'MINOR', 'UNKNOWN'], 1), c.interactions);
+    checkCounts(c.skippedRecords, ['DSI_MISSING_NAME', 'DUPLICATE_INTERACTIONS'], 0);
+  }
   return m;
 }
 

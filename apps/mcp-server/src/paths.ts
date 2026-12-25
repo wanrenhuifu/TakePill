@@ -165,9 +165,12 @@ export function resolveDatabaseCandidates({
   ];
 
   // Dev fallback: walk upward from moduleDir to locate packages/core/assets in the monorepo.
+  // Prefer local iDISK-upgraded DB (gitignored) over the public DDInter-only base DB.
   let current = resolve(moduleDir);
   for (let depth = 0; depth < 6; depth += 1) {
     candidates.push(
+      join(current, 'packages', 'core', 'assets', 'takepill.local.db.gz'),
+      join(current, 'packages', 'core', 'assets', 'takepill.local.db'),
       join(current, 'packages', 'core', 'assets', 'takepill.db.gz'),
       join(current, 'packages', 'core', 'assets', 'takepill.db'),
     );

@@ -54,6 +54,9 @@ export const ActiveIngredientSchema = DraftIngredientSchema.refine(
   { message: '需要成分标签名、INN 或 RxCUI 中的至少一项' },
 );
 
+export const DateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需为 YYYY-MM-DD');
+export const TimeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '时间格式需为 HH:MM');
+
 const medicationFields = {
   productName: NonBlankTextSchema.nullable(),
   chineseGenericName: NonBlankTextSchema.nullable(),
@@ -68,6 +71,20 @@ export const ExtractionDraftSchema = z.strictObject({
   ingredients: z.array(DraftIngredientSchema),
 });
 export type ExtractionDraft = z.infer<typeof ExtractionDraftSchema>;
+
+/** Extended draft for multi-image box scanning and inline confirmation (adds optional expiryDate). */
+export const BoxExtractionDraftSchema = z.strictObject({
+  ...medicationFields,
+  ingredients: z.array(DraftIngredientSchema),
+  expiryDate: DateOnlySchema.nullable().optional(),
+});
+export type BoxExtractionDraft = z.infer<typeof BoxExtractionDraftSchema>;
+
+export const ExtractionBatchSchema = z.strictObject({
+  items: z.array(BoxExtractionDraftSchema).min(1).max(6),
+  notes: z.array(NonBlankTextSchema).max(6).optional(),
+});
+export type ExtractionBatch = z.infer<typeof ExtractionBatchSchema>;
 
 export const HumanConfirmationCardSchema = z.strictObject({
   id: EntityIdSchema,
@@ -110,9 +127,6 @@ export const MealTimingSchema = z.enum([
 ]);
 export type MealTiming = z.infer<typeof MealTimingSchema>;
 
-export const DateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式需为 YYYY-MM-DD');
-export const TimeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '时间格式需为 HH:MM');
-
 export const MedicationRegimenSchema = z.strictObject({
   intakeAmountLabel: NonBlankTextSchema.max(40).optional(),
   mealTiming: MealTimingSchema.optional(),
@@ -130,6 +144,7 @@ export const CabinetItemSchema = z.strictObject({
   startedAt: TimestampSchema.optional(),
   stoppedAt: TimestampSchema.optional(),
   updatedAt: TimestampSchema.optional(),
+  expiryDate: DateOnlySchema.nullable().optional(),
   regimen: MedicationRegimenSchema.optional(),
 }).refine(hasMedicationIdentity, identityError).superRefine(({ status, startedAt, stoppedAt }, ctx) => {
   if (!stoppedAt) return;

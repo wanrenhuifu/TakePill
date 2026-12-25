@@ -7,8 +7,11 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   assertGzBudget,
   buildDatabase,
+  buildPublicDatabase,
   parseManifest,
+  resolvePreferredDbPath,
   sha256Hex,
+  upgradePublicWithIdisk,
   validateDates,
   DEFAULT_OUTPUT,
   GZIP_LEVEL,
@@ -98,7 +101,8 @@ describe('verifyDatabaseArtifacts', () => {
   const webGzPath = resolve(root, 'apps/web-edge/public/assets/takepill.db.gz');
 
   it('verifies the built database, manifest, checksums, key mappings and web copy', async () => {
-    const summary = await verifyDatabaseArtifacts({ dbPath: DEFAULT_OUTPUT, webGzPath });
+    const preferred = resolvePreferredDbPath();
+    const summary = await verifyDatabaseArtifacts({ dbPath: preferred, webGzPath });
     expect(summary.schemaVersion).toBe(SCHEMA_VERSION);
     expect(summary.databaseVersion).toMatch(/^db-v2-/);
     expect(summary.drugs).toBeGreaterThan(1000);
@@ -151,4 +155,39 @@ describe('verifyDatabaseArtifacts', () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+});
+
+describe('public build and incremental iDISK upgrade', () => {
+  it('builds a clean DDInter-only public DB and upgrades it with iDISK without raw DDInter CSVs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'takepill-dual-edition-'));
+    const pubDb = join(dir, 'takepill.db');
+    const localDb = join(dir, 'takepill.local.db');
+    const fullDb = join(dir, 'takepill.full.db');
+    try {
+      const pubStats = await buildPublicDatabase(pubDb);
+      const pubManifest = parseManifest(await readFile(pubStats.manifestOutput, 'utf8'), pubDb);
+      expect(pubManifest.distribution).toBe('NONCOMMERCIAL_DDINTER_ONLY');
+      expect(pubManifest.sources).toHaveLength(1);
+      expect(pubManifest.sources[0]?.id).toBe('DDINTER');
+      expect(pubStats.drugs).toBe(1939);
+      expect(pubStats.interactions).toBe(160235);
+
+      // Remove raw public .db to prove upgradePublicWithIdisk works from .db.gz + manifest only (fresh GitHub clone).
+      await rm(pubDb);
+      const upgraded = await upgradePublicWithIdisk({ baseDbPath: pubDb, output: localDb, overwrite: true });
+      const upgradedManifest = parseManifest(await readFile(upgraded.manifestOutput, 'utf8'), localDb);
+      expect(upgradedManifest.distribution).toBe('LOCAL_ONLY');
+      expect(upgradedManifest.sources.map((s) => s.id)).toEqual(['DDINTER', 'IDISK']);
+      expect(upgraded.drugs).toBe(10028);
+      expect(upgraded.interactions).toBe(160770);
+
+      const full = await buildDatabase(fullDb);
+      expect(upgraded.databaseVersion).toBe(full.databaseVersion);
+      expect(upgraded.drugs).toBe(full.drugs);
+      expect(upgraded.interactions).toBe(full.interactions);
+      expect(upgraded.severityCounts).toEqual(full.severityCounts);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

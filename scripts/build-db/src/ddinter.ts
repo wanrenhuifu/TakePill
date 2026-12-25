@@ -35,11 +35,17 @@ export function createSchema(db: Database): void {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE drug_aliases (
+      alias TEXT PRIMARY KEY,
+      canonical_inn TEXT NOT NULL,
+      source TEXT NOT NULL
+    );
     CREATE INDEX idx_drugs_name ON drugs(normalized_name);
     CREATE INDEX idx_drugs_source_id ON drugs(source, source_id);
     CREATE INDEX idx_interactions_forward ON interactions(drug_a_id, drug_b_id);
     CREATE INDEX idx_interactions_reverse ON interactions(drug_b_id, drug_a_id);
     CREATE INDEX idx_interactions_severity ON interactions(severity);
+    CREATE INDEX idx_drug_aliases_alias ON drug_aliases(alias);
   `);
 }
 

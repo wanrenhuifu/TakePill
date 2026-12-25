@@ -3,13 +3,14 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import initSqlJs from 'sql.js';
-import { DEFAULT_OUTPUT, LOCAL_WARNING, readBundle, REQUIRED_INDEXES, ROOT, SCHEMA_VERSION, sha256Hex, verifyWebCopy } from './artifacts';
+import { DEFAULT_OUTPUT, LOCAL_WARNING, PUBLIC_NONCOMMERCIAL_NOTICE, readBundle, REQUIRED_INDEXES, ROOT, SCHEMA_VERSION, sha256Hex, verifyWebCopy } from './artifacts';
 
 export interface VerifyOptions {
   readonly dbPath?: string;
   readonly webGzPath?: string;
   readonly requireWebCopy?: boolean;
   readonly verifyInputs?: boolean;
+  readonly verifyRawDb?: boolean;
 }
 
 export interface VerifySummary {
@@ -34,11 +35,14 @@ export async function verifyDatabaseArtifacts(options: VerifyOptions = {}): Prom
   const shouldCheckWebCopy = options.webGzPath !== undefined || options.requireWebCopy === true || dbPath === resolve(DEFAULT_OUTPUT);
   const webGzPath = resolve(options.webGzPath ?? resolve(ROOT, 'apps/web-edge/public/assets/takepill.db.gz'));
   const { manifest, gz: gzBytes, bytes: dbBytes } = await readBundle(dbPath);
-  equal(sha256Hex(await readFile(dbPath)), manifest.outputs.db.sha256, 'takepill.db SHA-256 与 manifest 不一致');
+  if (options.verifyRawDb ?? true) {
+    equal(sha256Hex(await readFile(dbPath)), manifest.outputs.db.sha256, 'takepill.db SHA-256 与 manifest 不一致');
+  }
   const webCopyVerified = shouldCheckWebCopy
     ? await verifyWebCopy(webGzPath, gzBytes, options.requireWebCopy ?? false)
     : false;
-  const warnings = [LOCAL_WARNING];
+  const hasIdisk = manifest.sources.some((source) => source.id === 'IDISK');
+  const warnings = [hasIdisk ? LOCAL_WARNING : PUBLIC_NONCOMMERCIAL_NOTICE];
   if (manifest.manifestVersion === 1) warnings.push('旧版日期来自 mtime，两个来源发布日期/下载日期均未知；旧版行号非精确物理行号。');
   else for (const source of manifest.sources) if (!source.publishedOrDownloadedAt) warnings.push(source.id + ' 来源日期未知');
   const inputsVerified = options.verifyInputs ?? true;
@@ -109,8 +113,7 @@ export async function verifyDatabaseArtifacts(options: VerifyOptions = {}): Prom
       ['clarithromycin', 'DDInter393'],
       ['levothyroxine', 'DDInter1064'],
       ['calcium carbonate', 'DDInter271'],
-      ['red yeast rice', 'DSI007133'],
-      ['D000070', 'D000070'],
+      ...(hasIdisk ? ([['red yeast rice', 'DSI007133'], ['D000070', 'D000070']] as const) : []),
     ] as const) {
       const matches = findDrugIds(name);
       ok(matches.some((row) => row.sourceId === expectedSourceId), `关键成分 ${name} 未映射到 ${expectedSourceId}`);
@@ -133,15 +136,27 @@ export async function verifyDatabaseArtifacts(options: VerifyOptions = {}): Prom
     const calcium = findDrugIds('calcium carbonate')[0]!;
     ok(queryPair(levothyroxine.id, calcium.id).some((row) => row.source === 'DDINTER' && row.severity === 'MODERATE'), '左甲状腺素+碳酸钙未返回 MODERATE');
 
-    const redYeast = findDrugIds('red yeast rice').find((row) => row.sourceId === 'DSI007133')!;
-    const statinClass = findDrugIds('D000070')[0]!;
-    ok(queryPair(redYeast.id, statinClass.id).some((row) => row.source === 'IDISK' && row.severity === 'UNKNOWN'), '红曲米+他汀类未返回 iDISK UNKNOWN');
+    if (hasIdisk) {
+      const redYeast = findDrugIds('red yeast rice').find((row) => row.sourceId === 'DSI007133')!;
+      const statinClass = findDrugIds('D000070')[0]!;
+      ok(queryPair(redYeast.id, statinClass.id).some((row) => row.source === 'IDISK' && row.severity === 'UNKNOWN'), '红曲米+他汀类未返回 iDISK UNKNOWN');
+    } else {
+      equal(Number(db.exec("SELECT count(*) FROM drugs WHERE source LIKE 'IDISK%'")[0]?.values[0]?.[0] ?? 0), 0, '公共版药库不得包含 iDISK 药物');
+      equal(Number(db.exec("SELECT count(*) FROM interactions WHERE source = 'IDISK'")[0]?.values[0]?.[0] ?? 0), 0, '公共版药库不得包含 iDISK 相互作用');
+    }
 
     const unorderedCount = Number(db.exec('SELECT count(*) FROM interactions WHERE drug_a_id >= drug_b_id')[0]?.values[0]?.[0] ?? 0);
     equal(unorderedCount, 0, 'interactions 表存在 drug_a_id >= drug_b_id 的无序记录');
 
     equal(findDrugIds('').length, 0, '空查询应返回空结果');
     equal(findDrugIds('___nonexistent_takepill_herb___').length, 0, '未知成分应返回空结果');
+
+    if (tables.has('drug_aliases')) {
+      const dangling = Number(
+        db.exec('SELECT count(*) FROM drug_aliases a WHERE NOT EXISTS (SELECT 1 FROM drugs d WHERE d.normalized_name = a.canonical_inn)')[0]?.values[0]?.[0] ?? 0,
+      );
+      equal(dangling, 0, 'drug_aliases 存在未命中 drugs.normalized_name 的悬空映射');
+    }
 
     return {
       dbPath,

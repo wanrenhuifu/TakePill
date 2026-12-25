@@ -1,6 +1,7 @@
 export * from './types';
 export * from './engine/db';
 export * from './engine/dose';
+export * from './engine/cn-drug-dictionary';
 export * from './engine/normalize';
 export * from './engine/conflict';
 export * from './engine/quick-check';
@@ -21,3 +22,11 @@ export * from './utils/ics';
 export * from './utils/encrypted-sync';
 export * from './orchestration/schemas';
 export * from './orchestration/bounded';
+export type {
+  MedicationImageInput,
+  QueryRouteContext,
+  StreamChatOptions,
+  StreamExplainOptions,
+  UserQueryIntent,
+  UserQueryRoute,
+} from './llm/structured';

@@ -112,7 +112,20 @@ export function Settings({
       readSafetyPreferences(safetyPrefsStore).catch(() => DEFAULT_SAFETY_PREFERENCES),
     ]).then(([value, prefs]) => {
       if (active) {
-        setConfig(value);
+        const isBlank = !value.baseUrl && !value.model && !value.apiKey;
+        if (isBlank) {
+          const ds = getProviderPreset('deepseek');
+          setConfig({
+            ...value,
+            providerId: 'deepseek',
+            baseUrl: ds.defaultBaseUrl,
+            model: ds.defaultTextModel,
+            reuseMainForVision: true,
+            visionProviderId: 'deepseek',
+          });
+        } else {
+          setConfig(value);
+        }
         setSafetyPrefs(prefs);
       }
     }).catch(() => {
@@ -253,7 +266,7 @@ export function Settings({
     <section className="settings-panel">
       <div>
         <h2>模型与连接设置</h2>
-        <p className="muted">可选填自己的 API Key（支持主流厂商与本机服务）；不填也能直接用本地药库核对冲突。</p>
+        <p className="muted">默认已选好 DeepSeek（<code>deepseek-flash</code>，一把 Key 同时支持流式对话与多图拍药盒），贴入 API Key 保存即可开始；不填也能离线查本地药库。</p>
       </div>
       <form className="stack settings-form" autoComplete="off" onSubmit={(event) => void save(event)}>
         <fieldset disabled={loading || saving} className="stack">

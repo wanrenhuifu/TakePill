@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -16,12 +17,17 @@ function scenarioFor(id: string) {
   return scenario;
 }
 
+const localDbUrl = new URL('../../core/assets/takepill.local.db', import.meta.url);
+const publicDbUrl = new URL('../../core/assets/takepill.db', import.meta.url);
+const hasLocalDb = existsSync(localDbUrl);
+const activeDbUrl = hasLocalDb ? localDbUrl : publicDbUrl;
+
 describe('Demo Mode scenarios', () => {
   let db: DatabaseReader;
   beforeAll(async () => {
     const loadSqlJs = requireFromCore('sql.js') as SqlJsLoader;
     db = await openDatabase({
-      loadDrugDatabase: () => readFile(new URL('../../core/assets/takepill.db', import.meta.url)),
+      loadDrugDatabase: () => readFile(activeDbUrl),
       readConfig: async () => undefined,
       writeConfig: async () => undefined,
       deleteConfig: async () => undefined,
@@ -63,6 +69,10 @@ describe('Demo Mode scenarios', () => {
 
   it('warns about atorvastatin plus red yeast rice using the iDISK class evidence', () => {
     const { report, evidence } = analyzeCabinet(profileId, scenarioFor('statin-red-yeast').items, db, now);
+    if (!hasLocalDb) {
+      expect(report.overallRisk).toBe('UNKNOWN');
+      return;
+    }
     expect(report.overallRisk).toBe('MODERATE');
     const pair = report.findings.find(({ kind }) => kind === 'DRUG_SUPPLEMENT');
     expect(pair?.assessment.level).toBe('MODERATE');

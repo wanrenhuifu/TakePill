@@ -27,7 +27,8 @@ export interface MedicationEditorProps {
   draft: ExtractionDraft;
   details?: MedicationDetails;
   regimen?: MedicationRegimen;
-  onConfirm: (draft: ExtractionDraft, details?: MedicationDetails, regimen?: MedicationRegimen) => void | Promise<void>;
+  expiryDate?: string | null;
+  onConfirm: (draft: ExtractionDraft, details?: MedicationDetails, regimen?: MedicationRegimen, expiryDate?: string | null) => void | Promise<void>;
   /** The submit button caption. */
   label?: string;
 }
@@ -86,13 +87,14 @@ type MedicationFields = Pick<ExtractionDraft, 'category'> & {
   maxFrequency: string;
   contraindicationExcerpts: string[];
   ingredients: IngredientRow[];
+  expiryDate?: string;
 };
 
 type Validation = { draft: ExtractionDraft; details?: MedicationDetails; regimen?: MedicationRegimen } | { errors: FieldErrors; formError?: string };
 
 /** Translates form values without guessing missing amounts, frequencies, or identifiers. */
 export function validateMedicationFields({
-  productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, contraindicationExcerpts, ingredients,
+  productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, contraindicationExcerpts, ingredients, expiryDate,
 }: MedicationFields, details?: MedicationDetails, regimen?: RegimenFields): Validation {
   const errors: FieldErrors = {};
   const nextDetails: MedicationDetails = {};
@@ -195,6 +197,10 @@ export function validateMedicationFields({
     errors.maxFrequency = '每日最多次数必须大于 0；不清楚时可留空。';
   }
 
+  const trimmedExpiry = expiryDate?.trim() ?? '';
+  if (trimmedExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) {
+    errors.expiryDate = '有效期格式需为 YYYY-MM-DD。';
+  }
   const parsed = ExtractionDraftSchema.safeParse({
     productName: nextProductName,
     chineseGenericName: nextGenericName,
@@ -249,7 +255,7 @@ export function MedicationEditor(props: MedicationEditorProps) {
   return <MedicationForm key={key} {...props} />;
 }
 
-function MedicationForm({ draft, details, regimen, onConfirm, label = '确认用药信息' }: MedicationEditorProps) {
+function MedicationForm({ draft, details, regimen, expiryDate: initialExpiry, onConfirm, label = '确认用药信息' }: MedicationEditorProps) {
   const prefix = useId();
   const form = useRef<HTMLFormElement>(null);
   const focusAfterRender = useRef<string | null>(null);
@@ -270,6 +276,7 @@ function MedicationForm({ draft, details, regimen, onConfirm, label = '确认用
   const [customTime, setCustomTime] = useState('09:00');
   const [startDate, setStartDate] = useState(regimen?.startDate ?? '');
   const [courseDays, setCourseDays] = useState(regimen?.courseDays ? String(regimen.courseDays) : '');
+  const [expiryDate, setExpiryDate] = useState(initialExpiry ?? '');
   const [ingredients, setIngredients] = useState<IngredientRow[]>(() => draft.ingredients.map((ingredient, id) => ({
     id,
     labelName: ingredient.labelName ?? '',
@@ -355,7 +362,7 @@ function MedicationForm({ draft, details, regimen, onConfirm, label = '确认用
 
     const result = validateMedicationFields(
       {
-        productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, ingredients,
+        productName, chineseGenericName, category, frequency, dailyFrequency, maxFrequency, ingredients, expiryDate,
         contraindicationExcerpts: excerpts === draft.contraindicationExcerpts.join('\n')
           ? draft.contraindicationExcerpts : excerpts.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
       },
@@ -372,7 +379,7 @@ function MedicationForm({ draft, details, regimen, onConfirm, label = '确认用
     submission.current = true;
     setPending(true);
     try {
-      await onConfirm(result.draft, result.details, result.regimen);
+      await onConfirm(result.draft, result.details, result.regimen, expiryDate.trim() || undefined);
     } catch (cause) {
       setSubmitError(formatMedicationSubmitError(cause));
     } finally {
@@ -483,6 +490,9 @@ function MedicationForm({ draft, details, regimen, onConfirm, label = '确认用
           <div className="form-grid">
             <Field title="开始日期" id={fieldId('startDate')} error={errors.startDate} render={(props) => (
               <input {...props} type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); clearErrors('startDate'); }} />
+            )} />
+            <Field title="有效期至（选填）" id={fieldId('expiryDate')} error={errors.expiryDate} render={(props) => (
+              <input {...props} type="date" value={expiryDate} onChange={(event) => { setExpiryDate(event.target.value); clearErrors('expiryDate'); }} />
             )} />
             <Field title="吃几天（留空表示长期）" id={fieldId('courseDays')} error={errors.courseDays} render={(props) => (
               <div className="editor-field-stack">

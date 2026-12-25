@@ -1,0 +1,27 @@
+TakePill
+Copyright 2026 TakePill Contributors
+
+This product includes software developed by TakePill Contributors, licensed
+under the Apache License, Version 2.0 (see LICENSE).
+
+The Apache License, Version 2.0 applies to TakePill source code,
+documentation, and build scripts. Third-party drug and supplement datasets
+are NOT relicensed by this repository's LICENSE and remain governed by their
+respective upstream terms.
+
+The git-tracked database (packages/core/assets/takepill.db.gz) contains ONLY
+DDInter 2.0 (CC BY-NC-SA 4.0) and curated/MIT drug aliases, with NO iDISK 2.0
+or MSKCC third-party supplement data. Optional local iDISK 2.0 upgrades
+(`pnpm run db:add-idisk`) write gitignored files named `takepill.local.*` for
+personal local use only.
+
+- DDInter 2.0 (Central South University, Xiangya School of Pharmaceutical
+  Sciences, https://ddinter2.scbdd.com/): CC BY-NC-SA 4.0
+  (non-commercial use; derivative DDInter data must share alike).
+- iDISK 2.0 (Integrated Dietary Supplement Knowledgebase,
+  https://github.com/houyurain/iDISK2.0): NOT bundled in the public
+  repository; optional local download only. Repository licensed under
+  Apache License 2.0; compiled data incorporates third-party sources
+  including NIH DSLD, Canada LNHPD, and MSKCC.
+- chinese-medical-kg (https://github.com/hint-lab/chinese-medical-kg):
+  MIT License (used locally to build optional alias tables).
