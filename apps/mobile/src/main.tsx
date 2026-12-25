@@ -21,19 +21,21 @@ type DatabaseState =
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 
 async function initializeSqlJs(): Promise<SqlJsStatic> {
-  const wasm = await fetch('./assets/sql-wasm.wasm', { signal: AbortSignal.timeout(15_000) });
-  if (!wasm.ok) throw new Error(`sql-wasm.wasm 加载失败（HTTP ${wasm.status}）`);
-  const wasmBinary = await wasm.arrayBuffer();
   const script = document.createElement('script');
   script.src = './assets/sql-wasm.js';
   script.async = true;
+  const scriptLoaded = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('sql-wasm.js 加载超时')), 15_000);
+    script.onload = () => { clearTimeout(timer); resolve(); };
+    script.onerror = () => { clearTimeout(timer); reject(new Error('sql-wasm.js 加载失败')); };
+    document.head.appendChild(script);
+  });
+  const wasmFetched = fetch('./assets/sql-wasm.wasm', { signal: AbortSignal.timeout(15_000) }).then(async (wasm) => {
+    if (!wasm.ok) throw new Error(`sql-wasm.wasm 加载失败（HTTP ${wasm.status}）`);
+    return wasm.arrayBuffer();
+  });
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('sql-wasm.js 加载超时')), 15_000);
-      script.onload = () => { clearTimeout(timer); resolve(); };
-      script.onerror = () => { clearTimeout(timer); reject(new Error('sql-wasm.js 加载失败')); };
-      document.head.appendChild(script);
-    });
+    const [wasmBinary] = await Promise.all([wasmFetched, scriptLoaded]);
     const init = window.initSqlJs;
     if (!init) throw new Error('sql.js 未注册初始化函数');
     return await init({ wasmBinary });
@@ -49,6 +51,19 @@ function loadSqlJs(): Promise<SqlJsStatic> {
   });
 }
 
+let bootDbPromise: Promise<DatabaseReader> | null = null;
+
+function openMobileDatabase(fresh = false): Promise<DatabaseReader> {
+  if (!fresh && bootDbPromise) {
+    const shared = bootDbPromise;
+    bootDbPromise = null;
+    return shared;
+  }
+  const storage = new CapacitorDrugDbStorageAdapter();
+  const drugDb = new BrowserDrugDbAdapter(storage, loadSqlJs);
+  return drugDb.open();
+}
+
 function MobileApp({ storageWarning }: { storageWarning: string | null }) {
   const [database, setDatabase] = useState<DatabaseState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -59,9 +74,7 @@ function MobileApp({ storageWarning }: { storageWarning: string | null }) {
     let reader: DatabaseReader | undefined;
     void (async () => {
       try {
-        const storage = new CapacitorDrugDbStorageAdapter();
-        const drugDb = new BrowserDrugDbAdapter(storage, loadSqlJs);
-        const opened = await drugDb.open();
+        const opened = await openMobileDatabase(attempt > 0);
         if (disposed) { opened.close(); return; }
         reader = opened;
         reader.findDrugsByName('');
@@ -113,6 +126,9 @@ function MobileApp({ storageWarning }: { storageWarning: string | null }) {
 }
 
 void (async () => {
+  // 在旧版存储迁移的同时抢跑本地药库加载，消除串行等待
+  bootDbPromise = openMobileDatabase(true);
+  bootDbPromise.catch(() => undefined);
   let storageWarning: string | null = null;
   try {
     await migrateLegacyStorage(readDemoSessionId() ? 'demo' : 'all');

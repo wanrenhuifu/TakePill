@@ -6,6 +6,7 @@ import { type Connect, defineConfig, type Plugin } from 'vite';
 
 const assetTypes: ReadonlyMap<string, string> = new Map([
   ['/assets/takepill.db.gz', 'application/gzip'],
+  ['/assets/takepill.db.gz.bin', 'application/octet-stream'],
   ['/assets/sql-wasm.wasm', 'application/wasm'],
   ['/assets/sql-wasm.js', 'text/javascript'],
 ]);

@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
-import { ArrowUp, FileText, ImagePlus } from 'lucide-react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUp, CheckCircle2, ChevronDown, FileText, ImagePlus, ShieldAlert } from 'lucide-react';
 import { buildUncertaintyFallbackGuidance, type GuardrailReason } from '@takepill/core/browser';
 import { FsmPhaseSchema, type AnalysisResult, type CabinetItem, type EmergencyActionAdapter, type FamilyProfile, type FsmState } from '@takepill/shared';
 import type { ChatMessageRecord, ChatOrchestrationBlock } from '../storage/db';
@@ -128,10 +128,11 @@ function Reply({ text, replay }: { text: string; replay: boolean }) {
   useEffect(() => {
     setLength(0);
     if (!replay || reduced) return;
+    const step = Math.max(8, Math.ceil(text.length / 18));
     const timer = window.setInterval(() => setLength(value => {
-      if (value + 3 >= text.length) window.clearInterval(timer);
-      return value + 3;
-    }), 28);
+      if (value + step >= text.length) window.clearInterval(timer);
+      return value + step;
+    }), 60);
     return () => window.clearInterval(timer);
   }, [text, replay, reduced]);
   return <p className="assistant-bubble">{replay && !reduced ? text.slice(0, length) : text}</p>;
@@ -148,7 +149,7 @@ function ResultWarnings({ state, warnings = [] }: { state?: FsmState; warnings?:
   </div> : null;
 }
 
-function AnalysisPanel({ analysis, disclaimers, children }: {
+const AnalysisPanel = memo(function AnalysisPanel({ analysis, disclaimers, children }: {
   analysis: AnalysisResult; disclaimers?: readonly string[]; children?: ReactNode;
 }) {
   const { report, evidence } = analysis;
@@ -161,7 +162,7 @@ function AnalysisPanel({ analysis, disclaimers, children }: {
     <ReportEvidence evidence={evidence} disclaimers={disclaimers} />
     {children}
   </section>;
-}
+});
 
 function toUiAnalysis(analysis: AnalysisResult, warnings: readonly string[]): UiAnalysis {
   return {
@@ -173,7 +174,7 @@ function toUiAnalysis(analysis: AnalysisResult, warnings: readonly string[]): Ui
   };
 }
 
-function OrchestrationBlocks({ blocks, state, demo, proposalCards, profile, cabinet, emergencyAdapter, onOpenHandoff }: {
+const OrchestrationBlocks = memo(function OrchestrationBlocks({ blocks, state, demo, proposalCards, profile, cabinet, emergencyAdapter, onOpenHandoff }: {
   blocks: readonly ChatOrchestrationBlock[]; state?: FsmState; demo?: boolean; proposalCards?: ReadonlyMap<string, ReactNode>;
   profile?: FamilyProfile; cabinet?: readonly CabinetItem[]; emergencyAdapter?: EmergencyActionAdapter;
   onOpenHandoff?: (options: HandoffOpenOptions) => void;
@@ -231,7 +232,7 @@ function OrchestrationBlocks({ blocks, state, demo, proposalCards, profile, cabi
       />
     )}
   </>;
-}
+});
 
 function RunResult({ state, demo = false, busy, onClarify, onExplain, onOpenHandoff, canAddCandidate, onAddCandidate, profile, cabinet, emergencyAdapter }: {
   state: FsmState; demo?: boolean; busy?: boolean; onClarify?: (option: string) => void; onExplain?: () => void;
@@ -274,68 +275,211 @@ function RunResult({ state, demo = false, busy, onClarify, onExplain, onOpenHand
   </>;
 }
 
-export function SafetyChat({ input, setInput, onSend, onImage, state, messages, demo, busy, canUseImage, visionHint, onOpenSettings, onClarify, onExplain, onOpenHandoff, canAddCandidate, onAddCandidate, proposals, shortcuts, quickActions, feedback, heading, subtitle, summary, hasSession, profile, cabinet, emergencyAdapter }: {
-  input: string; setInput: (value: string) => void; onSend: () => void; onImage: (image: Blob) => void;
+const ChatComposer = memo(function ChatComposer({
+  controlledInput,
+  onControlledChange,
+  prefill,
+  onSend,
+  onImage,
+  demo,
+  busy,
+  canUseImage,
+  visionHint,
+  onOpenSettings,
+  draftRef,
+}: {
+  controlledInput?: string | undefined;
+  onControlledChange?: ((value: string) => void) | undefined;
+  prefill?: { readonly token: number; readonly text: string } | null | undefined;
+  onSend: (text?: string) => void;
+  onImage: (image: Blob, draftText?: string) => void;
+  demo: boolean;
+  busy: boolean;
+  canUseImage: boolean;
+  visionHint?: string | undefined;
+  onOpenSettings?: (() => void) | undefined;
+  draftRef: { current: string };
+}) {
+  const inputId = useId();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const isControlled = controlledInput !== undefined && onControlledChange !== undefined;
+  const [localInput, setLocalInput] = useState('');
+  const value = isControlled ? controlledInput : localInput;
+
+  useEffect(() => {
+    draftRef.current = value;
+  }, [value, draftRef]);
+
+  useEffect(() => {
+    if (!prefill || isControlled) return;
+    setLocalInput(prefill.text);
+    draftRef.current = prefill.text;
+    if (prefill.text) {
+      textareaRef.current?.focus({ preventScroll: true });
+    }
+  }, [prefill?.token, prefill?.text, isControlled, draftRef]);
+
+  function updateValue(next: string) {
+    draftRef.current = next;
+    if (isControlled) onControlledChange(next);
+    else setLocalInput(next);
+  }
+
+  return (
+    <form className="chat-compose" onSubmit={event => {
+      event.preventDefault();
+      const submitted = value.trim();
+      if (!submitted || busy) return;
+      if (!isControlled) {
+        setLocalInput('');
+        draftRef.current = '';
+      }
+      onSend(submitted);
+    }}>
+      <label className="sr-only" htmlFor={inputId}>输入你的问题</label>
+      <textarea
+        ref={textareaRef}
+        id={inputId}
+        value={value}
+        onChange={event => updateValue(event.target.value)}
+        rows={1}
+        placeholder="拍药盒，或问两种药能不能一起吃…"
+      />
+      <div className="compose-actions">
+        {canUseImage
+          ? <label className="button button-secondary file-button compose-media-btn" aria-label="添加图片"><ImagePlus size={18} aria-hidden="true" /><span className="compose-action-label">添加图片</span><input type="file" accept="image/*" disabled={busy} onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (!file) return;
+            const currentDraft = draftRef.current;
+            if (!isControlled) { setLocalInput(''); draftRef.current = ''; }
+            onImage(file, currentDraft);
+          }} /></label>
+          : <div className="vision-hint-inline">
+              {!demo && onOpenSettings ? <button type="button" className="button button-ghost compose-media-btn" onClick={onOpenSettings}
+                aria-label="去设置视觉模型" title={visionHint}><ImagePlus size={18} aria-hidden="true" /><span className="compose-action-label">设置图片识别</span></button>
+                : <small className="muted">{visionHint ?? '演示模式仅支持手动输入'}</small>}
+            </div>}
+        <button className="button button-primary compose-send-btn" disabled={!value.trim() || busy}><span className="compose-send-label">发送</span><ArrowUp size={18} strokeWidth={2.3} aria-hidden="true" /></button>
+      </div>
+    </form>
+  );
+});
+
+export function SafetyChat({ input, setInput, prefill, onSend, onImage, state, messages, demo, busy, canUseImage, visionHint, onOpenSettings, onClarify, onExplain, onOpenHandoff, canAddCandidate, onAddCandidate, proposals, shortcuts, quickActions, feedback, footer, heading, subtitle, summary, hasSession, profile, cabinet, emergencyAdapter }: {
+  input?: string; setInput?: (value: string) => void;
+  prefill?: { readonly token: number; readonly text: string } | null;
+  onSend: (text?: string) => void; onImage: (image: Blob, draftText?: string) => void;
   state: FsmState | null; messages: readonly ChatMessageRecord[]; demo: boolean; busy: boolean; canUseImage: boolean;
   visionHint?: string; onOpenSettings?: () => void;
   onClarify: (option: string) => void; onExplain?: () => void;
   onOpenHandoff?: (options: HandoffOpenOptions) => void;
   canAddCandidate?: boolean; onAddCandidate?: () => void;
   proposals: readonly { id: string; createdAt: string; card: ReactNode }[];
-  shortcuts?: ReactNode; quickActions?: ReactNode; feedback?: ReactNode; heading: string; subtitle?: string; summary: ReactNode; hasSession: boolean;
+  shortcuts?: ReactNode; quickActions?: ReactNode; feedback?: ReactNode; footer?: ReactNode; heading: string; subtitle?: string; summary: ReactNode; hasSession: boolean;
   profile?: FamilyProfile; cabinet?: readonly CabinetItem[]; emergencyAdapter?: EmergencyActionAdapter;
 }) {
-  const inputId = useId();
+  const draftRef = useRef(input ?? '');
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [phaseExpanded, setPhaseExpanded] = useState(false);
   const current = state ? FsmPhaseSchema.options.indexOf(state.phase) : -1;
   const welcome = !hasSession && !messages.length && !state && !proposals.length;
-  const latestResults = new Map(messages.flatMap(message => message.state ? [[message.state.runId, message] as const] : []));
-  const proposalCards = new Map(proposals.map(proposal => [proposal.id, proposal.card]));
-  const referencedProposals = new Set(messages.flatMap(message => message.orchestration?.flatMap(block => block.type === 'proposal_refs' ? block.batchIds : []) ?? []));
-  const timeline = [
-    ...messages.flatMap((message, index) => {
-      if (message.state && (message.state.runId === state?.runId || latestResults.get(message.state.runId) !== message)) return [];
-      const content = message.orchestration?.length
-        ? <OrchestrationBlocks blocks={message.orchestration} state={message.state} demo={demo} proposalCards={proposalCards} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} onOpenHandoff={onOpenHandoff} />
-        : message.state ? <RunResult state={message.state} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} onOpenHandoff={onOpenHandoff} /> : <p className={`assistant-bubble ${message.role === 'user' ? 'user-bubble' : ''}`}>{message.content}</p>;
-      return [{ id: `message-${message.id ?? index}`, createdAt: message.createdAt, content }];
-    }),
-    ...proposals.filter(proposal => !referencedProposals.has(proposal.id)).map(proposal => ({ id: `proposal-${proposal.id}`, createdAt: proposal.createdAt, content: proposal.card })),
-  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  useEffect(() => {
+    if (welcome || !scrollRef.current) return;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [welcome, messages.length, state?.status, state?.phase]);
+  const phaseSummaryLabel = !state
+    ? ''
+    : state.status === 'BLOCKED'
+      ? '安全前置已拦截 · 请优先处理风险'
+      : state.status === 'COMPLETE'
+        ? '已完成 6 步本地安全核查'
+        : `步骤 ${Math.max(1, current + 1)}/6 · ${phaseLabels[Math.max(0, current)] ?? '安全核查中'}`;
+  const phaseTone = !state
+    ? 'running'
+    : state.status === 'BLOCKED'
+      ? 'blocked'
+      : state.status === 'COMPLETE'
+        ? 'done'
+        : 'running';
+  const timeline = useMemo(() => {
+    const latestResults = new Map(messages.flatMap(message => message.state ? [[message.state.runId, message] as const] : []));
+    const proposalCards = new Map(proposals.map(proposal => [proposal.id, proposal.card]));
+    const referencedProposals = new Set(messages.flatMap(message => message.orchestration?.flatMap(block => block.type === 'proposal_refs' ? block.batchIds : []) ?? []));
+    return [
+      ...messages.flatMap((message, index) => {
+        if (message.state && (message.state.runId === state?.runId || latestResults.get(message.state.runId) !== message)) return [];
+        const content = message.orchestration?.length
+          ? <OrchestrationBlocks blocks={message.orchestration} state={message.state} demo={demo} proposalCards={proposalCards} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} onOpenHandoff={onOpenHandoff} />
+          : message.state ? <RunResult state={message.state} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} onOpenHandoff={onOpenHandoff} /> : <p className={`assistant-bubble ${message.role === 'user' ? 'user-bubble' : ''}`}>{message.content}</p>;
+        return [{ id: `message-${message.id ?? index}`, createdAt: message.createdAt, content }];
+      }),
+      ...proposals.filter(proposal => !referencedProposals.has(proposal.id)).map(proposal => ({ id: `proposal-${proposal.id}`, createdAt: proposal.createdAt, content: proposal.card })),
+    ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [messages, proposals, state?.runId, demo, profile, cabinet, emergencyAdapter, onOpenHandoff]);
   return <section className={`pc-chat${welcome ? ' pc-chat-welcome' : ''}`} onPaste={event => {
     const image = Array.from(event.clipboardData.files).find(file => file.type.startsWith('image/'));
-    if (image && !busy) { event.preventDefault(); onImage(image); }
+    if (image && !busy) { event.preventDefault(); onImage(image, draftRef.current); }
   }}>
-    {welcome ? <header className="pc-chat-heading">
-      <div className="welcome-copy">
-        <h1>{heading}</h1>
-        <p>{subtitle ?? (demo ? '用模拟药箱体验本地检查，不写入正式药箱。' : '核对药物搭配、重复成分，或整理家人的用药清单。')}</p>
-        {summary}
-      </div>
-      <img className="medicine-kit" src="./medicine-kit.svg" width="320" height="198" alt="" />
-    </header> : <>
-      <h1 className="sr-only">{heading}</h1>
-      {state && <ol className="phase-strip" aria-label="六步执行进度">{phaseLabels.map((label, index) => <li className={`phase ${index < current || state.status === 'COMPLETE' ? 'phase-done' : index === current ? 'phase-active' : ''}`} key={label} aria-current={index === current ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>}
-      <div className="chat-stream">
-        {timeline.map(entry => <div key={entry.id} className="pc-chat-entry">{entry.content}</div>)}
-        {state && <RunResult state={state} demo={demo} busy={busy} onClarify={onClarify} onExplain={onExplain} onOpenHandoff={onOpenHandoff} canAddCandidate={canAddCandidate} onAddCandidate={onAddCandidate} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} />}
-      </div>
-    </>}
-    {welcome && quickActions}
-    {feedback}
-    <form className="chat-compose" onSubmit={event => { event.preventDefault(); onSend(); }}>
-      <label className="sr-only" htmlFor={inputId}>输入你的问题</label>
-      <textarea id={inputId} value={input} onChange={event => setInput(event.target.value)} rows={3} placeholder="输入用药问题，例如：这两种感冒药的成分会重复吗？" />
-      <div className="compose-actions">
-        {canUseImage
-          ? <label className="button button-secondary file-button"><ImagePlus size={18} aria-hidden="true" />添加图片<input type="file" accept="image/*" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) onImage(file); }} /></label>
-          : <div className="vision-hint-inline">
-              {!demo && onOpenSettings ? <button type="button" className="button button-ghost" onClick={onOpenSettings}
-                aria-label="去设置视觉模型" title={visionHint}><ImagePlus size={18} aria-hidden="true" />设置图片识别</button>
-                : <small className="muted">{visionHint ?? '演示模式仅支持手动输入'}</small>}
-            </div>}
-        <button className="button button-primary" disabled={!input.trim() || busy}>发送<ArrowUp size={17} strokeWidth={2.2} aria-hidden="true" /></button>
-      </div>
-    </form>
-    {welcome && shortcuts}
+    <div className="pc-chat-scroll" ref={scrollRef}>
+      {welcome ? <header className="pc-chat-heading">
+        <div className="welcome-copy">
+          <h1>{heading}</h1>
+          <p>{subtitle ?? (demo ? '用模拟药箱体验本地检查，不写入正式药箱。' : '拍药盒或直接提问，恢复子离线帮你查冲突。')}</p>
+          {summary}
+        </div>
+        <img className="medicine-kit" src="./medicine-kit.svg" width="320" height="198" alt="" />
+      </header> : <>
+        <h1 className="sr-only">{heading}</h1>
+        {state && (
+          <div className="phase-strip-shell" data-tone={phaseTone}>
+            <button
+              type="button"
+              className="phase-compact-bar"
+              aria-expanded={phaseExpanded}
+              onClick={() => setPhaseExpanded(open => !open)}
+            >
+              <span className="phase-compact-lead">
+                {phaseTone === 'blocked' ? (
+                  <ShieldAlert size={15} strokeWidth={2.1} aria-hidden="true" />
+                ) : phaseTone === 'done' ? (
+                  <CheckCircle2 size={15} strokeWidth={2.1} aria-hidden="true" />
+                ) : (
+                  <span className="phase-live-dot" aria-hidden="true" />
+                )}
+                <span>{phaseSummaryLabel}</span>
+              </span>
+              <ChevronDown size={16} className={`phase-compact-chevron${phaseExpanded ? ' is-open' : ''}`} aria-hidden="true" />
+            </button>
+            <ol className="phase-strip" data-mobile-open={phaseExpanded ? 'true' : 'false'} aria-label="六步执行进度">
+              {phaseLabels.map((label, index) => <li className={`phase ${index < current || state.status === 'COMPLETE' ? 'phase-done' : index === current ? 'phase-active' : ''}`} key={label} aria-current={index === current ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}
+            </ol>
+          </div>
+        )}
+        <div className="chat-stream">
+          {timeline.map(entry => <div key={entry.id} className="pc-chat-entry">{entry.content}</div>)}
+          {state && <RunResult state={state} demo={demo} busy={busy} onClarify={onClarify} onExplain={onExplain} onOpenHandoff={onOpenHandoff} canAddCandidate={canAddCandidate} onAddCandidate={onAddCandidate} profile={profile} cabinet={cabinet} emergencyAdapter={emergencyAdapter} />}
+        </div>
+      </>}
+      {welcome && quickActions}
+      {feedback}
+      {welcome && shortcuts}
+      {footer}
+    </div>
+    <div className="pc-chat-dock">
+      <ChatComposer
+        controlledInput={input}
+        onControlledChange={setInput}
+        prefill={prefill}
+        onSend={onSend}
+        onImage={onImage}
+        demo={demo}
+        busy={busy}
+        canUseImage={canUseImage}
+        visionHint={visionHint}
+        onOpenSettings={onOpenSettings}
+        draftRef={draftRef}
+      />
+    </div>
   </section>;
 }

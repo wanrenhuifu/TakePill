@@ -1,4 +1,4 @@
-import type { Database, SqlJsStatic } from 'sql.js';
+import type { Database, SqlJsStatic, Statement } from 'sql.js';
 import type { StorageAdapter } from '@takepill/shared';
 import type { DatabaseDrug, DatabaseInteraction, DatabaseMetadata, DatabaseReader, DatabaseSeverity } from '../types';
 
@@ -11,6 +11,13 @@ export function hasGzipMagic(bytes: Uint8Array): boolean {
 export function hasSqliteHeader(bytes: Uint8Array): boolean {
   if (bytes.byteLength < SQLITE_HEADER_BYTES.byteLength) return false;
   return SQLITE_HEADER_BYTES.every((value, index) => bytes[index] === value);
+}
+
+function toBlobBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
+  return new Uint8Array(bytes);
 }
 
 /**
@@ -32,7 +39,7 @@ export async function decodeDrugDatabase(
     } else {
       if (typeof DecompressionStream !== 'function') throw new Error('当前环境不支持 gzip 解压，无法加载本地药库');
       try {
-        const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
+        const stream = new Blob([toBlobBytes(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
         decoded = new Uint8Array(await new Response(stream).arrayBuffer());
       } catch {
         throw new Error('本地药库 gzip 解压失败，请重新构建 takepill.db.gz');
@@ -50,18 +57,67 @@ export interface SqlJsLoader {
 }
 
 export async function openDatabase(storage: StorageAdapter, loadSqlJs: SqlJsLoader): Promise<DatabaseReader> {
-  const SQL = await loadSqlJs();
-  const db = new SQL.Database(await storage.loadDrugDatabase());
+  // 并行初始化 sql.js WASM 与读取/校验本地药库，缩短冷启动关键路径
+  const [SQL, dbBytes] = await Promise.all([loadSqlJs(), storage.loadDrugDatabase()]);
+  const db = new SQL.Database(dbBytes);
   return new SqlJsDatabaseReader(db);
 }
 
 class SqlJsDatabaseReader implements DatabaseReader {
+  private findDrugsStmt: Statement | null | undefined;
+  private findInteractionsStmt: Statement | null | undefined;
+
   public constructor(private readonly db: Database) {}
 
+  private getDrugsStmt(): Statement | null {
+    if (this.findDrugsStmt !== undefined) return this.findDrugsStmt;
+    if (typeof this.db.prepare !== 'function') {
+      this.findDrugsStmt = null;
+      return null;
+    }
+    this.findDrugsStmt = this.db.prepare(
+      'SELECT id, source, source_id, name, normalized_name FROM drugs WHERE normalized_name = ?',
+    );
+    return this.findDrugsStmt;
+  }
+
+  private getInteractionsStmt(): Statement | null {
+    if (this.findInteractionsStmt !== undefined) return this.findInteractionsStmt;
+    if (typeof this.db.prepare !== 'function') {
+      this.findInteractionsStmt = null;
+      return null;
+    }
+    this.findInteractionsStmt = this.db.prepare(
+      'SELECT drug_a_id, drug_b_id, severity, source, relation, source_record, evidence_text FROM interactions WHERE drug_a_id = ? AND drug_b_id = ?',
+    );
+    return this.findInteractionsStmt;
+  }
+
   public findDrugsByName(name: string): readonly DatabaseDrug[] {
+    const normalized = normalizeName(name);
+    const stmt = this.getDrugsStmt();
+    if (stmt) {
+      const rows: DatabaseDrug[] = [];
+      try {
+        stmt.bind([normalized]);
+        while (stmt.step()) {
+          const row = stmt.get();
+          rows.push({
+            id: Number(row[0]),
+            source: String(row[1]),
+            sourceId: String(row[2]),
+            name: String(row[3]),
+            normalizedName: String(row[4]),
+          });
+        }
+      } finally {
+        stmt.reset();
+      }
+      return rows;
+    }
     const result = this.db.exec(
       'SELECT id, source, source_id, name, normalized_name FROM drugs WHERE normalized_name = ?',
-      [normalizeName(name)],
+      [normalized],
     )[0];
     if (!result) return [];
     return result.values.map((row) => ({
@@ -70,9 +126,32 @@ class SqlJsDatabaseReader implements DatabaseReader {
   }
 
   public findInteractions(drugAId: number, drugBId: number): readonly DatabaseInteraction[] {
+    const params = drugAId < drugBId ? [drugAId, drugBId] : [drugBId, drugAId];
+    const stmt = this.getInteractionsStmt();
+    if (stmt) {
+      const rows: DatabaseInteraction[] = [];
+      try {
+        stmt.bind(params);
+        while (stmt.step()) {
+          const row = stmt.get();
+          rows.push({
+            drugAId: Number(row[0]),
+            drugBId: Number(row[1]),
+            severity: String(row[2]) as DatabaseSeverity,
+            source: String(row[3]),
+            relation: String(row[4]),
+            sourceRecord: String(row[5]),
+            evidenceText: row[6] === null ? null : String(row[6]),
+          });
+        }
+      } finally {
+        stmt.reset();
+      }
+      return rows;
+    }
     const result = this.db.exec(
       'SELECT drug_a_id, drug_b_id, severity, source, relation, source_record, evidence_text FROM interactions WHERE drug_a_id = ? AND drug_b_id = ?',
-      drugAId < drugBId ? [drugAId, drugBId] : [drugBId, drugAId],
+      params,
     )[0];
     if (!result) return [];
     return result.values.map((row) => ({
@@ -102,7 +181,13 @@ class SqlJsDatabaseReader implements DatabaseReader {
     }
   }
 
-  public close(): void { this.db.close(); }
+  public close(): void {
+    try { this.findDrugsStmt?.free(); } catch { /* ignore on double close */ }
+    try { this.findInteractionsStmt?.free(); } catch { /* ignore on double close */ }
+    this.findDrugsStmt = undefined;
+    this.findInteractionsStmt = undefined;
+    this.db.close();
+  }
 }
 
 function normalizeName(value: string): string {

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, BriefcaseMedical, CircleHelp, FileText, ImagePlus, Layers, Leaf, LockKeyhole, ShieldAlert, UserPlus } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, BriefcaseMedical, ChevronRight, CircleHelp, FileText, ImagePlus, Layers, Leaf, LockKeyhole, LogOut, PlusCircle, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
 import { exceedsAuditBudget, analyzeCabinet, analyzeCabinetAudit, analyzeQuickCheck, buildQuickCheckAddProposal, createConfirmationCard, generateIcsSchedule, inspectPreGuardrail, isConsultationWrapUp, isManagementIntent, wantsHandoffCard, wantsRiskCheck, MedicationSafetyMachine, type DatabaseReader } from '@takepill/core/browser';
 import { ActionProposalBatchSchema, CabinetItemSchema, ConfirmedMedicationSchema, DEFAULT_SAFETY_PREFERENCES, type ActionProposalBatch, type CabinetItem, type CalendarSchedule, type ConfirmedMedication, type EmergencyActionAdapter, type ExtractionDraft, type FamilyProfile, type FsmState, type HttpAdapter, type MedicationRegimen, type ModelEvalManifest, type SafetyPreferences } from '@takepill/shared';
 import { compressMedicationImage } from '../adapters/browser';
@@ -13,16 +13,20 @@ import { readDemoSessionId } from '../storage/legacy-migration';
 import { demoProposalDb, GUEST_CHAT_OWNER, type ChatMessageRecord, type ChatOrchestration } from '../storage/db';
 import { actionExamples, buildActionExample, demoProposalCabinet, demoProposalProfile, type ActionExample } from '../demo/action-examples';
 import { cancelProposal, executeProposal, recheckSchedules, listProposals, saveProposal, type ProposalRecord } from '../storage/action-proposals';
-import { ActionProposalCard } from './ActionProposalCard';
 import { RiskBadge } from './RiskBadge';
-import { MemberSwitcher, ProfilesWorkspace } from './MemberSwitcher';
-import { FamilyCabinet } from './FamilyCabinet';
+import { MemberSwitcher } from './MemberSwitcher';
 import { SafetyChat, type HandoffOpenOptions } from './SafetyChat';
-import { HandoffCard } from './HandoffCard';
 import type { HandoffDocument } from './handoffExport';
-import { Settings } from './Settings';
 import { Modal } from './Modal';
-import { MedicationEditor } from './MedicationEditor';
+
+const LazyActionProposalCard = lazy(() => import('./ActionProposalCard').then(m => ({ default: m.ActionProposalCard })));
+const LazyProfilesWorkspace = lazy(() => import('./MemberSwitcher').then(m => ({ default: m.ProfilesWorkspace })));
+const LazyFamilyCabinet = lazy(() => import('./FamilyCabinet').then(m => ({ default: m.FamilyCabinet })));
+const LazyHandoffCard = lazy(() => import('./HandoffCard').then(m => ({ default: m.HandoffCard })));
+const LazySettings = lazy(() => import('./Settings').then(m => ({ default: m.Settings })));
+const LazyMedicationEditor = lazy(() => import('./MedicationEditor').then(m => ({ default: m.MedicationEditor })));
+
+const viewFallback = <div className="panel muted" role="status">正在加载…</div>;
 
 const examples = {
   'cold-overlap': { icon: Layers, hint: '查重复成分与日剂量' },
@@ -31,6 +35,12 @@ const examples = {
   'unknown-herb': { icon: CircleHelp, hint: '了解哪些信息还缺失' },
   'stop-medication': { icon: ShieldAlert, hint: '查看处方用药提醒' },
 };
+
+const realPromptChips = [
+  { label: '两种感冒药一起吃，成分会重复吗？', prefill: '帮我查一下这两种感冒药能不能一起吃：' },
+  { label: '新买的保健品和长期药冲突吗？', prefill: '帮我查一下新买的保健品和在服药有没有冲突：' },
+  { label: '帮我把这盒药记进家庭药箱', prefill: '帮我把这盒药加入药箱：药名是____，每次吃____，每天____次' },
+] as const;
 
 const viewTitles: Record<View, string> = { chat: '安全问答', audit: '家庭药箱', profiles: '成员档案管理' };
 type Entry = 'cabinet' | 'chat';
@@ -120,7 +130,8 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const [chatCandidate, setChatCandidate] = useState<ChatCandidate>();
   const [handoffContext, setHandoffContext] = useState<HandoffOpenOptions>({});
   const [demoHandoffOffer, setDemoHandoffOffer] = useState<{ mode: 'clinic' | 'emergency'; reason: string } | null>(null);
-  const [input, setInput] = useState('');
+  const [chatPrefill, setChatPrefill] = useState<{ token: number; text: string } | null>(null);
+  const prefillSeq = useRef(0);
   const [state, setState] = useState<FsmState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -176,7 +187,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   }, [demoMode, host?.settingsStore, host?.safetyPrefsStore]);
   function invalidate() {
     token.current += 1; chatRun.current = null; followup.current = null;
-    history.select(); setDemoPrompt(''); setDemoBatchId(null); setDemoHandoffOffer(null); setAlerts([]); setEditor(undefined); setChatCandidate(undefined); setState(null); setBusy(false); setError(''); setInput('');
+    history.select(); setDemoPrompt(''); setDemoBatchId(null); setDemoHandoffOffer(null); setAlerts([]); setEditor(undefined); setChatCandidate(undefined); setState(null); setBusy(false); setError(''); setChatPrefill({ token: ++prefillSeq.current, text: '' });
     setProposalError(''); setProposalNotice('');
   }
   useEffect(() => {
@@ -211,7 +222,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   }
   function discuss(text = '', item?: CabinetItem) {
     if (proposalLock.current) return;
-    newChat(); setInput(text); followup.current = item ?? null;
+    newChat(); setChatPrefill({ token: ++prefillSeq.current, text }); followup.current = item ?? null;
   }
   function recordUser(text: string) {
     if (demoMode) { setDemoPrompt(text); return; }
@@ -294,13 +305,13 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     if (entry === 'chat') followup.current = null;
     openEditor(entry, machine, profile.id, demoMode, editing ? draftOf(asConfirmed(editing)) : linked?.profileId === profile.id ? draftOf(asConfirmed(linked)) : emptyDraft(null), 'MANUAL', editing);
   }
-  async function image(entry: Entry, blob: Blob) {
+  async function image(entry: Entry, blob: Blob, draftText = '') {
     setError('');
     if (!profile) { setError('请先从左侧选择成员，或在成员档案管理中建档。'); return; }
     if (!demoMode && (store.loading || store.storageError)) { setError('请等当前成员记录读取成功再上传图片。'); return; }
-    const text = entry === 'chat' ? input : '';
+    const text = entry === 'chat' ? draftText : '';
     const { live, machine, blocked } = start(entry, text, profile, cabinet, demoMode);
-    if (entry === 'chat') { recordUser(text.trim() || '上传药盒图片核对'); setInput(''); }
+    if (entry === 'chat') { recordUser(text.trim() || '上传药盒图片核对'); setChatPrefill({ token: ++prefillSeq.current, text: '' }); }
     if (blocked) { if (entry === 'chat' && !demoMode) recordResult(machine.current); return; }
     const member = profile.id;
     if (demoMode || !model?.hasVision) {
@@ -621,7 +632,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     if (!example && !window.confirm('仅把本次输入发送给你配置的主模型，可能包含你在这条消息中填写的健康信息。不发送已保存的档案、药箱或聊天历史。继续生成待确认草稿？')) return;
     if (!example && store.loading) { setProposalError('请等成员记录加载完成。'); return; }
     if (example) {
-      history.select(); setDemoBatchId(batchId); setAlerts([]); setInput(''); navigate('chat');
+      history.select(); setDemoBatchId(batchId); setAlerts([]); setChatPrefill({ token: ++prefillSeq.current, text: '' }); navigate('chat');
       rememberDemo(demoProposalProfile.id); setDemoMode(true); setSample(undefined); setProposalDemo(demoProposalProfile); setSampleItems([]); setDemoAudit(false);
     }
     proposalLock.current = true; setProposalBusy(true);
@@ -732,7 +743,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   function renderProposal(record: ProposalRecord) {
     const downloadToken = token.current;
     const openCabinet = <button type="button" className="button button-secondary" onClick={() => { const member = record.receipt?.memberIds.find(id => id === store.activeProfileId) ?? record.receipt?.memberIds[0]; if (!demoMode && member) void store.selectProfile(member); navigate('audit'); }}>去药箱查看</button>;
-    return <ActionProposalCard key={record.batch.batchId} batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} footerAction={record.status === 'executed' ? openCabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length && record.scope === 'formal' ? async () => {
+    return <Suspense key={record.batch.batchId} fallback={viewFallback}><LazyActionProposalCard batch={record.batch} status={record.status} ownerLabel={record.scope === 'demo' ? '仅写入演示空间' : active && record.ownerId === active.id ? active.displayName : record.ownerId ? '提议时选定的成员' : '未选择成员'} detail={record.status === 'executed' && record.batch.actions.some(action => action.selected && ['add_cabinet_item', 'update_cabinet_item', 'remove_cabinet_item'].includes(action.type)) ? '已写入本地药箱' : undefined} targetItems={record.scope === 'demo' ? (profile?.id === demoProposalProfile.id && sampleItems.length ? sampleItems : demoProposalCabinet) : record.ownerId === active?.id ? cabinet : undefined} footerAction={record.status === 'executed' ? openCabinet : undefined} onConfirm={batch => applyProposal(record, batch)} onCancel={() => dismissProposal(record)} onDownload={record.schedules?.length && record.scope === 'formal' ? async () => {
       if (!window.confirm('复查当前药箱并重新导出日程？文件包含用药信息。')) return;
       try {
         const schedules = await recheckSchedules(record, db);
@@ -740,7 +751,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
         downloadSchedule(schedules, record.batch.batchId, record.receipt?.executedAt);
         setProposalNotice('已发起日历下载。');
       } catch { setProposalNotice('日程未通过当前药箱复查或无法下载。请与药师核对。'); }
-    } : undefined} />;
+    } : undefined} /></Suspense>;
   }
   const proposalFeedback = <>
     {proposalError && <p className="warning-card" role="alert">{proposalError}</p>}
@@ -748,6 +759,14 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     {alerts.filter(alert => alert.member === profile?.id).map((alert, index) => <section key={index} className="warning-card" aria-label="药箱新增或加重的风险"><strong>药箱新增或加重的风险</strong>{alert.findings.map(finding => <p key={finding.id}><RiskBadge level={finding.assessment.level} /> {finding.subject}：{finding.assessment.reason}</p>)}</section>)}
   </>;
   const shortcuts = <section className="pc-examples" aria-label="免 Key 演示与操作示例">
+    {demoMode && !publicDemo && (
+      <div className="pc-demo-exit-bar">
+        <span>当前处于模拟体验空间，不会改动你的真实家庭药箱</span>
+        <button type="button" className="button button-secondary pc-demo-exit-btn" disabled={proposalBusy} onClick={toggleDemo}>
+          <LogOut size={14} aria-hidden="true" />退出模拟体验
+        </button>
+      </div>
+    )}
     <div className="example-heading"><h2>试试这些例子</h2><span>虚构资料 · 不写入你的药箱</span></div>
     <div className="pc-chat-shortcuts">
       {demoScenarios.map(entry => {
@@ -767,6 +786,29 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       </button>)}
     </div>
   </section>;
+  const realUserPrompts = <section className="pc-real-prompts" aria-label="常见用药问题">
+    <div className="real-prompts-heading"><h2>你可以直接问</h2><span>点击自动填入，按实际药名修改</span></div>
+    <div className="pc-prompt-list">
+      {realPromptChips.map(item => (
+        <button
+          key={item.label}
+          type="button"
+          className="prompt-chip"
+          disabled={busy || proposalBusy}
+          onClick={() => setChatPrefill({ token: ++prefillSeq.current, text: item.prefill })}
+        >
+          <span>{item.label}</span>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+      ))}
+    </div>
+    <div className="pc-demo-nudge">
+      <span>想先用模拟药箱体验流程？</span>
+      <button type="button" className="pc-demo-nudge-btn" disabled={busy || proposalBusy} onClick={toggleDemo}>
+        进入免 Key 模拟体验<ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  </section>;
   function togglePersonaMode() {
     const next: SafetyPreferences = {
       ...safetyPrefs,
@@ -780,10 +822,13 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const quickActions = !demoMode ? (
     <nav className="pc-quick-actions" aria-label="常用操作入口">
       {canUseImage ? (
-        <label className="quick-action-tile file-button">
-          <ImagePlus size={20} aria-hidden="true" />
-          <strong>拍药盒查一查</strong>
-          <small>核对成分与冲突，不写入药箱</small>
+        <label className="quick-action-tile quick-action-scan file-button">
+          <span className="quick-action-icon" aria-hidden="true"><ImagePlus size={21} strokeWidth={2} /></span>
+          <span className="quick-action-copy">
+            <strong>拍药盒查成分</strong>
+            <small>拍照识别成分，自动排查重药与超量</small>
+          </span>
+          <ChevronRight size={18} className="quick-action-arrow" aria-hidden="true" />
           <input type="file" accept="image/*" disabled={busy} onChange={event => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
@@ -791,22 +836,47 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
           }} />
         </label>
       ) : (
-        <button type="button" className="quick-action-tile" onClick={() => setOverlay('settings')}>
-          <ImagePlus size={20} aria-hidden="true" />
-          <strong>拍药盒查一查</strong>
-          <small>先配置主模型（默认支持识图）</small>
+        <button type="button" className="quick-action-tile quick-action-scan" onClick={() => setOverlay('settings')}>
+          <span className="quick-action-icon" aria-hidden="true"><ImagePlus size={21} strokeWidth={2} /></span>
+          <span className="quick-action-copy">
+            <strong>拍药盒查成分</strong>
+            <small>配置视觉模型，拍照自动识别药盒</small>
+          </span>
+          <ChevronRight size={18} className="quick-action-arrow" aria-hidden="true" />
         </button>
       )}
-      <button type="button" className="quick-action-tile" onClick={() => navigate('audit')}>
-        <BriefcaseMedical size={20} aria-hidden="true" />
-        <strong>家庭药箱</strong>
-        <small>管理日程、疗程与冲突检查</small>
-      </button>
-      <button type="button" className="quick-action-tile" disabled={!profile} onClick={() => openHandoff()}>
-        <FileText size={20} aria-hidden="true" />
-        <strong>就医一页纸</strong>
-        <small>{profile ? '门诊复诊单 / 急诊速览卡' : '先建立成员档案'}</small>
-      </button>
+      <div className="quick-action-subgrid">
+        <button
+          type="button"
+          className="quick-action-tile quick-action-check"
+          disabled={busy || proposalBusy}
+          onClick={() => {
+            if (profile && db) begin('chat');
+            else setChatPrefill({ token: ++prefillSeq.current, text: '帮我查一下这两种药能不能一起吃：' });
+          }}
+        >
+          <span className="quick-action-icon" aria-hidden="true"><ShieldCheck size={20} strokeWidth={2} /></span>
+          <span className="quick-action-copy">
+            <strong>录药查冲突</strong>
+            <small>离线查重药与日剂量</small>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="quick-action-tile quick-action-log"
+          disabled={busy || proposalBusy}
+          onClick={() => {
+            if (profile && db) begin('cabinet');
+            else navigate('profiles');
+          }}
+        >
+          <span className="quick-action-icon" aria-hidden="true"><PlusCircle size={20} strokeWidth={2} /></span>
+          <span className="quick-action-copy">
+            <strong>记一盒在用药</strong>
+            <small>加进药箱并自动排日程</small>
+          </span>
+        </button>
+      </div>
     </nav>
   ) : undefined;
   const personaHeading = demoMode
@@ -817,12 +887,19 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const personaSubtitle = demoMode
     ? '用模拟药箱体验本地检查，不写入正式药箱。'
     : safetyPrefs.personaMode === 'clinical'
-      ? '基于本地确定性规则与证据编号核对相互作用、日剂量与未知缺口。'
-      : '我是恢复子，陪你打理药箱、核对重复成分与准备复诊清单。';
-  const chat = <SafetyChat input={input} setInput={setInput} onSend={() => {
-    const text = input.trim();
+      ? '基于本地药库与证据编号核对相互作用、日剂量与缺失项。'
+      : '拍药盒、查冲突、排日程，数据只留在你本机。';
+  const footerNode = <footer className="footer"><span>本工具不能替代医生或药师。请勿据此自行开始、停用、减量或替换处方药。急症请联系当地急救服务。</span><details><summary>数据来源与许可</summary><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://ddinter2.scbdd.com/terms/" target="_blank" rel="noreferrer">来源条款</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用，数据经清洗、重组和压缩后按原许可共享）</span>{publicDemo ? <span><a href="/assets/takepill.manifest.json">药库版本与修改说明</a> · <a href="/licenses.txt">开源许可</a> · 来源不保证完整性或准确性。</span> : <span>iDISK 2.0 · Yu Hou、Jeffrey R. Bishop、Hongfang Liu、Rui Zhang（JMIR 2025;27:e67677）· 含第三方资料，仅限本地核对。</span>}</details></footer>;
+  const visibleChatProposals = useMemo(
+    () => (demoMode ? legacyCards.filter(record => demoBatchId === undefined || record.batch.batchId === demoBatchId) : linkedCards)
+      .map(record => ({ id: record.batch.batchId, createdAt: record.createdAt, card: renderProposal(record) })),
+    [demoMode, legacyCards, demoBatchId, linkedCards, active, profile, cabinet, sampleItems, db],
+  );
+  const isChatWelcome = view === 'chat' && !history.session && !messages.length && !state && !visibleChatProposals.length;
+  const chat = <SafetyChat prefill={chatPrefill} onSend={(submittedText) => {
+    const text = (submittedText ?? '').trim();
     if (!text || proposalLock.current) return;
-    setInput(''); setError(''); setProposalError(''); setProposalNotice('');
+    setError(''); setProposalError(''); setProposalNotice('');
     setDemoHandoffOffer(null);
     const guard = inspectPreGuardrail(newId(), profile?.id ?? GUEST_CHAT_OWNER, text);
     if (guard.status === 'BLOCKED') {
@@ -880,9 +957,9 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       }
     }
     void (async () => { if (await orchestrate(text)) return; if (isManagementIntent(text)) await propose(text); else begin('chat', text); })();
-  }} onImage={blob => void image('chat', blob)} state={state} messages={messages} demo={demoMode} busy={busy || proposalBusy}
-    proposals={(demoMode ? legacyCards.filter(record => demoBatchId === undefined || record.batch.batchId === demoBatchId) : linkedCards).map(record => ({ id: record.batch.batchId, createdAt: record.createdAt, card: renderProposal(record) }))}
-    feedback={proposalFeedback} shortcuts={shortcuts} quickActions={quickActions} canUseImage={canUseImage} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')}
+  }} onImage={(blob, draftText) => void image('chat', blob, draftText)} state={state} messages={messages} demo={demoMode} busy={busy || proposalBusy}
+    proposals={visibleChatProposals}
+    feedback={proposalFeedback} shortcuts={demoMode || publicDemo ? shortcuts : realUserPrompts} quickActions={quickActions} footer={footerNode} canUseImage={canUseImage} visionHint={visionHint} onOpenSettings={() => setOverlay('settings')}
     onOpenHandoff={openHandoff}
     canAddCandidate={Boolean(activeChatCandidate && state && 'runId' in state && state.runId === activeChatCandidate.runId)}
     onAddCandidate={() => void addChatCandidate()}
@@ -890,19 +967,33 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     heading={personaHeading}
     subtitle={personaSubtitle}
     summary={!profile && !demoMode && !store.loading && !store.storageError
-      ? <button className="pc-cabinet-summary" type="button" onClick={() => navigate('profiles')}><UserPlus size={18} aria-hidden="true" />先为自己或家人建档<ArrowRight size={16} aria-hidden="true" /></button>
-      : <button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}><BriefcaseMedical size={18} aria-hidden="true" /><span>{summary}</span><span className="pc-cabinet-summary-go">查看家庭药箱<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" /></span></button>}
+      ? <button className="pc-cabinet-summary pc-status-onboarding" type="button" onClick={() => navigate('profiles')}>
+          <span className="pc-status-icon" aria-hidden="true"><UserPlus size={18} /></span>
+          <span className="pc-status-copy">
+            <strong>先为自己或家人建档</strong>
+            <small>填好年龄、过敏史和慢病，冲突排查更准确</small>
+          </span>
+          <ChevronRight size={17} className="pc-status-arrow" aria-hidden="true" />
+        </button>
+      : <button type="button" className="pc-cabinet-summary" data-high-risk={highRiskCount ? 'true' : undefined} onClick={() => navigate('audit')}>
+          <span className="pc-status-icon" aria-hidden="true"><BriefcaseMedical size={18} /></span>
+          <span className="pc-status-copy">
+            <strong>{demoMode ? '模拟药箱状态' : `${profile?.displayName ?? '当前成员'} · ${cabinet.length ? `在服 ${cabinet.length} 种药` : '药箱还是空的'}`}</strong>
+            <small>{summary}</small>
+          </span>
+          <ChevronRight size={17} className="pc-status-arrow" aria-hidden="true" />
+        </button>}
     hasSession={Boolean(history.session)} onClarify={clarify} onExplain={!demoMode && model?.hasReasoning ? () => void explain() : undefined} />;
   return <div className="app-shell pc-app">
     <WorkspaceNavigation view={view} onNavigate={navigate} onNewChat={newChat} member={demoMode ? <span className="pill">演示成员 · 与正式药箱隔离</span> : <MemberSwitcher disabled={proposalBusy} />} memberName={demoMode ? '演示成员' : active?.displayName ?? '未选择成员'}
       sessions={history.sessions} activeSessionId={history.session?.id ?? null} onSelectSession={openSession} onRenameSession={history.rename}
       onDeleteSession={id => { if (history.session?.id === id) newChat(); void history.remove(id); }} demo={demoMode} onToggleDemo={toggleDemo}
       personaMode={safetyPrefs.personaMode} onTogglePersona={togglePersonaMode}
-      onSettings={() => setOverlay('settings')} highRiskCount={highRiskCount} disabled={proposalBusy} />
-    <div className="pc-stage">
+      onSettings={() => setOverlay('settings')} onOpenHandoff={() => { if (profile) openHandoff(); else navigate('profiles'); }} hasProfile={Boolean(profile)} highRiskCount={highRiskCount} disabled={proposalBusy} />
+    <div className="pc-stage" data-view={view} data-welcome={isChatWelcome ? 'true' : undefined}>
     <div className="workspace-bar"><span>{viewTitles[view]}</span><div className="workspace-bar-right"><span><LockKeyhole size={14} aria-hidden="true" />{demoMode ? '演示空间' : '家庭资料保存在本机'}</span></div></div>
     {publicDemo && <aside className="public-coverage">非商业演示 · 药库仅含 DDInter 2.0，未包含 iDISK 补充剂资料。未查到不代表安全。</aside>}
-    <main className="pc-main" data-view={view}>
+    <main className="pc-main" data-view={view} data-welcome={isChatWelcome ? 'true' : undefined}>
       {view !== 'chat' && (
         <div className="intro-row">
           <div>
@@ -937,45 +1028,49 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
       {view === 'audit' && (
         <div className="stack audit-workspace">
           {!profile && <p className="muted">请先在「成员档案管理」中建档，或回到新对话体验免 Key 演示。</p>}
-          <FamilyCabinet
-            cabinet={cabinet}
-            analysis={audit}
-            canUseImage={!demoMode && Boolean(model?.hasVision)}
-            busy={busy}
-            hasProfile={Boolean(db && profile)}
-            onAddManual={() => begin('cabinet')}
-            onUploadImage={file => void image('cabinet', file)}
-            onAskAiToAdd={() => discuss('帮我把这盒药加入药箱：药名是____，每次吃____，每天____次，饭前/饭后____')}
-            onEdit={item => begin('cabinet', '', item)}
-            onToggleStatus={item => void toggleItemStatus(item)}
-            onRemove={item => void remove(item)}
-            onDiscuss={text => discuss(text)}
-          />
+          <Suspense fallback={viewFallback}>
+            <LazyFamilyCabinet
+              cabinet={cabinet}
+              analysis={audit}
+              canUseImage={!demoMode && Boolean(model?.hasVision)}
+              busy={busy}
+              hasProfile={Boolean(db && profile)}
+              onAddManual={() => begin('cabinet')}
+              onUploadImage={file => void image('cabinet', file)}
+              onAskAiToAdd={() => discuss('帮我把这盒药加入药箱：药名是____，每次吃____，每天____次，饭前/饭后____')}
+              onEdit={item => begin('cabinet', '', item)}
+              onToggleStatus={item => void toggleItemStatus(item)}
+              onRemove={item => void remove(item)}
+              onDiscuss={text => discuss(text)}
+            />
+          </Suspense>
         </div>
       )}
-      {view === 'profiles' && <ProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} {...(host?.webDavFetch !== undefined ? { webDavFetch: host.webDavFetch } : {})} />}
+      {view === 'profiles' && <Suspense fallback={viewFallback}><LazyProfilesWorkspace demo={demoMode} onExitDemo={() => { toggleDemo(); navigate('profiles'); }} disabled={proposalBusy} {...(host?.webDavFetch !== undefined ? { webDavFetch: host.webDavFetch } : {})} /></Suspense>}
       {view === 'chat' && chat}
       {view === 'chat' && !demoMode && legacyCards.length > 0 && <details className="pc-details"><summary>旧版操作卡（{legacyCards.length}）</summary><div className="stack">{legacyCards.map(renderProposal)}</div></details>}
     </main>
-    <footer className="footer"><span>本工具不能替代医生或药师。请勿据此自行开始、停用、减量或替换处方药。急症请联系当地急救服务。</span><details><summary>数据来源与许可</summary><span>DDInter 2.0 · 中南大学湘雅药学院 · <a href="https://ddinter2.scbdd.com/terms/" target="_blank" rel="noreferrer">来源条款</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>（非商用，数据经清洗、重组和压缩后按原许可共享）</span>{publicDemo ? <span><a href="/assets/takepill.manifest.json">药库版本与修改说明</a> · <a href="/licenses.txt">开源许可</a> · 来源不保证完整性或准确性。</span> : <span>iDISK 2.0 · Yu Hou、Jeffrey R. Bishop、Hongfang Liu、Rui Zhang（JMIR 2025;27:e67677）· 含第三方资料，仅限本地核对。</span>}</details></footer>
+    {view !== 'chat' && footerNode}
     </div>
     {overlay === 'settings' && demoMode && <Modal title="演示模式" onClose={() => setOverlay(null)}><p>演示不读取或使用真实密钥。请退出演示后再配置模型。</p></Modal>}
-    {overlay === 'settings' && !demoMode && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Settings onSaved={setSettings} onSafetyPrefsSaved={setSafetyPrefs} {...(host?.settingsStore !== undefined ? { settingsStore: host.settingsStore } : {})} {...(host?.safetyPrefsStore !== undefined ? { safetyPrefsStore: host.safetyPrefsStore } : {})} {...(host?.evalManifest !== undefined ? { evalManifest: host.evalManifest } : {})} {...(host?.allowProxy !== undefined ? { allowProxy: host.allowProxy } : {})} /></Modal>}
+    {overlay === 'settings' && !demoMode && <Modal title="模型与 MCP 设置" onClose={() => setOverlay(null)}><Suspense fallback={viewFallback}><LazySettings onSaved={setSettings} onSafetyPrefsSaved={setSafetyPrefs} {...(host?.settingsStore !== undefined ? { settingsStore: host.settingsStore } : {})} {...(host?.safetyPrefsStore !== undefined ? { safetyPrefsStore: host.safetyPrefsStore } : {})} {...(host?.evalManifest !== undefined ? { evalManifest: host.evalManifest } : {})} {...(host?.allowProxy !== undefined ? { allowProxy: host.allowProxy } : {})} /></Suspense></Modal>}
     {overlay === 'handoff' && profile && (
       <Modal title="就医一页纸" description="复诊或急诊时可出示本页。导出的文件含健康信息，请妥善保存。" onClose={() => setOverlay(null)}>
-        <HandoffCard
-          profile={profile}
-          cabinet={cabinet}
-          analysis={handoffContext.analysisOverride !== undefined ? handoffContext.analysisOverride : audit}
-          initialMode={handoffContext.mode}
-          suggestedQuestions={handoffContext.suggestedQuestions}
-          emergencyReason={handoffContext.emergencyReason}
-          emergencyTriggerSummary={handoffContext.emergencyTriggerSummary}
-          emergencyAdapter={host?.emergencyAdapter}
-          {...(host?.onPrintHandoff !== undefined ? { onPrint: host.onPrintHandoff } : {})}
-        />
+        <Suspense fallback={viewFallback}>
+          <LazyHandoffCard
+            profile={profile}
+            cabinet={cabinet}
+            analysis={handoffContext.analysisOverride !== undefined ? handoffContext.analysisOverride : audit}
+            initialMode={handoffContext.mode}
+            suggestedQuestions={handoffContext.suggestedQuestions}
+            emergencyReason={handoffContext.emergencyReason}
+            emergencyTriggerSummary={handoffContext.emergencyTriggerSummary}
+            emergencyAdapter={host?.emergencyAdapter}
+            {...(host?.onPrintHandoff !== undefined ? { onPrint: host.onPrintHandoff } : {})}
+          />
+        </Suspense>
       </Modal>
     )}
-    {editor && <Modal title={editor.editing ? '编辑药品与日程' : '记一盒药'} description="填好常用信息就能自动排好日程；不确定的内容可以留空。" onClose={() => { setEditor(undefined); setState(null); }}><MedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} regimen={editor.editing?.regimen} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Modal>}
+    {editor && <Modal title={editor.editing ? '编辑药品与日程' : '记一盒药'} description="填好常用信息就能自动排好日程；不确定的内容可以留空。" onClose={() => { setEditor(undefined); setState(null); }}><Suspense fallback={viewFallback}><LazyMedicationEditor key={editor.id} draft={editor.draft} details={editor.editing} regimen={editor.editing?.regimen} onConfirm={commit} label={editor.entry === 'cabinet' ? '确认并保存' : '确认并检查'} /></Suspense></Modal>}
   </div>;
 }

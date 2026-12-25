@@ -90,9 +90,10 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (!subtle) {
     throw new Error('当前环境不支持 Web Crypto API，无法校验本地药库完整性。');
   }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await subtle.digest('SHA-256', copy);
+  const digestInput = bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
+    : new Uint8Array(bytes).buffer;
+  const digest = await subtle.digest('SHA-256', digestInput);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 

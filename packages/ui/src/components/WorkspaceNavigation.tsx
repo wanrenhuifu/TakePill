@@ -1,9 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
-  BriefcaseMedical, FlaskConical, History, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pill,
+  BriefcaseMedical, FileText, FlaskConical, History, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pill,
   Pencil, Plus, Settings, Stethoscope, Trash2, TriangleAlert, Users, X, type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { PersonaMode } from '@takepill/shared';
 
 export type WorkspaceView = 'chat' | 'audit' | 'profiles';
@@ -27,6 +27,8 @@ type WorkspaceNavigationProps = {
   personaMode?: PersonaMode;
   onTogglePersona?: () => void;
   onSettings: () => void;
+  onOpenHandoff?: () => void;
+  hasProfile?: boolean;
   highRiskCount: number;
   disabled?: boolean;
 };
@@ -163,7 +165,7 @@ function NavigationBody({ props, compact = false, afterAction, openSettings, ope
   </>;
 }
 
-export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
+export const WorkspaceNavigation = memo(function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const [compact, setCompact] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const sidebarId = useId();
@@ -201,10 +203,73 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     </aside>
     <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <header className="pc-mobile-header">
-        <Dialog.Trigger asChild><button ref={mobileTrigger} type="button" className="pc-nav-icon" aria-label="打开菜单"><Icon as={Menu} /></button></Dialog.Trigger>
+        <Dialog.Trigger asChild><button ref={mobileTrigger} type="button" className="pc-nav-icon pc-mobile-icon-btn" aria-label="打开菜单"><Icon as={Menu} /></button></Dialog.Trigger>
         <Brand />
-        {props.highRiskCount > 0 && <button type="button" className="pc-mobile-risk" aria-label={`药箱有 ${props.highRiskCount} 项高风险，查看药箱体检`} disabled={props.disabled} onClick={() => props.onNavigate('audit')}><TriangleAlert size={14} strokeWidth={1.5} aria-hidden="true" /><span>高风险 {props.highRiskCount > 99 ? '99+' : props.highRiskCount}</span></button>}
+        <div className="pc-mobile-header-right">
+          {props.highRiskCount > 0 ? (
+            <button type="button" className="pc-mobile-risk" aria-label={`药箱有 ${props.highRiskCount} 项高风险，查看药箱体检`} disabled={props.disabled} onClick={() => props.onNavigate('audit')}>
+              <TriangleAlert size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>高风险 {props.highRiskCount > 99 ? '99+' : props.highRiskCount}</span>
+            </button>
+          ) : (
+            <button type="button" className="pc-mobile-member-pill" aria-label={`当前成员：${props.memberName}`} disabled={props.disabled} onClick={() => props.onNavigate('profiles')}>
+              <span className="pc-mobile-member-dot" aria-hidden="true">{Array.from(props.memberName.trim())[0] ?? '我'}</span>
+              <span>{props.memberName}</span>
+            </button>
+          )}
+          <button type="button" className="pc-nav-icon pc-mobile-icon-btn" aria-label="打开设置" title="模型与 MCP 设置" disabled={props.disabled} onClick={props.onSettings}>
+            <Icon as={Settings} />
+          </button>
+        </div>
       </header>
+      <nav className="pc-mobile-tabbar" aria-label="底部导航">
+        <button
+          type="button"
+          className="pc-tabbar-item"
+          aria-current={props.view === 'chat' ? 'page' : undefined}
+          disabled={props.disabled}
+          onClick={() => props.onNavigate('chat')}
+        >
+          <span className="pc-tabbar-pill" aria-hidden="true"><MessageSquareText size={20} strokeWidth={1.9} /></span>
+          <span className="pc-tabbar-label">问答</span>
+        </button>
+        <button
+          type="button"
+          className="pc-tabbar-item"
+          aria-current={props.view === 'audit' ? 'page' : undefined}
+          aria-label={props.highRiskCount > 0 ? `家庭药箱，${props.highRiskCount} 项高风险` : '家庭药箱'}
+          disabled={props.disabled}
+          onClick={() => props.onNavigate('audit')}
+        >
+          <span className="pc-tabbar-pill" aria-hidden="true">
+            <BriefcaseMedical size={20} strokeWidth={1.9} />
+            {props.highRiskCount > 0 && <span className="pc-tabbar-badge">{props.highRiskCount > 99 ? '99+' : props.highRiskCount}</span>}
+          </span>
+          <span className="pc-tabbar-label">药箱</span>
+        </button>
+        {props.onOpenHandoff && (
+          <button
+            type="button"
+            className="pc-tabbar-item"
+            aria-label={props.hasProfile ? '打开就医一页纸' : '建立成员档案以生成就医一页纸'}
+            disabled={props.disabled}
+            onClick={props.onOpenHandoff}
+          >
+            <span className="pc-tabbar-pill" aria-hidden="true"><FileText size={20} strokeWidth={1.9} /></span>
+            <span className="pc-tabbar-label">就医卡</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="pc-tabbar-item"
+          aria-current={props.view === 'profiles' ? 'page' : undefined}
+          disabled={props.disabled}
+          onClick={() => props.onNavigate('profiles')}
+        >
+          <span className="pc-tabbar-pill" aria-hidden="true"><Users size={20} strokeWidth={1.9} /></span>
+          <span className="pc-tabbar-label">家人</span>
+        </button>
+      </nav>
       <Dialog.Portal>
         <Dialog.Overlay className="pc-menu-overlay" />
         <Dialog.Content className="pc-menu" aria-describedby={undefined} onCloseAutoFocus={event => {
@@ -225,4 +290,4 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       </Dialog.Portal>
     </Dialog.Root>
   </>;
-}
+});

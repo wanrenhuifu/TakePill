@@ -252,9 +252,8 @@ export function Settings({
   return (
     <section className="settings-panel">
       <div>
-        <p className="kicker">Local configuration</p>
         <h2>模型与连接设置</h2>
-        <p>BYOK（使用自己的 API Key）是可选的。支持 OpenAI、Claude、Gemini、DeepSeek、通义千问、智谱、Kimi、硅基流动及本机服务；不填也可以手动录入并运行本地药库。</p>
+        <p className="muted">可选填自己的 API Key（支持主流厂商与本机服务）；不填也能直接用本地药库核对冲突。</p>
       </div>
       <form className="stack settings-form" autoComplete="off" onSubmit={(event) => void save(event)}>
         <fieldset disabled={loading || saving} className="stack">
@@ -298,7 +297,7 @@ export function Settings({
                 autoComplete="new-password"
                 value={config.apiKey}
                 onChange={(event) => update('apiKey', event.currentTarget.value)}
-                placeholder={isLocalPreset ? '本机无鉴权服务可留空' : '仅保存在当前浏览器'}
+                placeholder={isLocalPreset ? '本机无鉴权服务可留空' : (settingsStore?.storageLabel ? '仅保存在本机私有存储' : '仅保存在当前浏览器')}
               />
             </label>
           </div>
@@ -513,10 +512,10 @@ export function Settings({
 
         <div className="warning-card">
           <strong>隐私提醒</strong>
-          <p>配置与 API Key 只保存在当前浏览器 IndexedDB。默认情况下，浏览器仅发送本次确认的图片、筛选后的风险证据或生成操作草稿所需的本条指令，不附带已保存的档案、完整药箱或聊天历史。上传前请注意遮盖图片中的个人隐私信息。</p>
+          <p>配置与 API Key 只保存在{settingsStore?.storageLabel ?? '当前浏览器 IndexedDB'}。默认情况下，客户端仅发送本次确认的图片、筛选后的风险证据或生成操作草稿所需的本条指令，不附带已保存的档案、完整药箱或聊天历史。上传前请注意遮盖图片中的个人隐私信息。</p>
         </div>
 
-        <div className="settings-actions">
+        <div className="settings-actions settings-save-bar">
           <button type="submit" className="button button-primary" disabled={loading || saving}>
             {loading ? '正在读取设置…' : saving ? '正在保存…' : '保存到本机'}
           </button>
