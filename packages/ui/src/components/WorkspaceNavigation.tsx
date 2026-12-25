@@ -23,7 +23,7 @@ type WorkspaceNavigationProps = {
   onRenameSession: (id: string, title: string) => void;
   onDeleteSession: (id: string) => void;
   demo: boolean;
-  onToggleDemo: () => void;
+  onToggleDemo?: () => void;
   personaMode?: PersonaMode;
   onTogglePersona?: () => void;
   onSettings: () => void;
@@ -159,7 +159,9 @@ function NavigationBody({ props, compact = false, afterAction, openSettings, ope
           <span className="pc-nav-switch" aria-hidden="true" />
         </button>
       )}
-      <button type="button" className="pc-nav-control pc-nav-demo" role="switch" aria-label="免 Key Demo" aria-checked={demo} title={compact ? `免 Key Demo：${demo ? '已开启' : '未开启'}` : undefined} disabled={disabled} onClick={() => go(props.onToggleDemo)}><Icon as={FlaskConical} /><span className="pc-nav-label">免 Key Demo</span><span className="pc-nav-switch" aria-hidden="true" /></button>
+      {props.onToggleDemo && (
+        <button type="button" className="pc-nav-control pc-nav-demo" role="switch" aria-label="免 Key Demo" aria-checked={demo} title={compact ? `免 Key Demo：${demo ? '已开启' : '未开启'}` : undefined} disabled={disabled} onClick={() => go(props.onToggleDemo!)}><Icon as={FlaskConical} /><span className="pc-nav-label">免 Key Demo</span><span className="pc-nav-switch" aria-hidden="true" /></button>
+      )}
       <button type="button" className="pc-nav-control" aria-label="模型与 MCP 设置" title={compact ? '模型与 MCP 设置' : undefined} disabled={disabled} onClick={openSettings}><Icon as={Settings} /><span className="pc-nav-label">模型与 MCP 设置</span></button>
     </div>
   </>;

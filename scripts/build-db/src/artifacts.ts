@@ -76,6 +76,9 @@ export function manifestPathFor(dbPath: string): string {
 
 /** 优先选用本机一键升级生成的 takepill.local.*（含 iDISK），否则回退到随仓提供的纯 DDInter 公共库。 */
 export function resolvePreferredDbPath(): string {
+  if (process.env.TAKEPILL_USE_PUBLIC_DB === '1') {
+    return DEFAULT_OUTPUT;
+  }
   if (existsSync(`${LOCAL_OUTPUT}.gz`) && existsSync(manifestPathFor(LOCAL_OUTPUT))) {
     return LOCAL_OUTPUT;
   }

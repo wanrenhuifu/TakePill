@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { getExpiryStatus } from '../src/components/FamilyCabinet';
 import { InlineCheckCard } from '../src/components/InlineCheckCard';
 import { Settings } from '../src/components/Settings';
+import { Shell } from '../src/components/Shell';
 
 describe('v5 zero-friction UI features', () => {
   it('computes cabinet expiry traffic-light states accurately', () => {
@@ -65,5 +66,11 @@ describe('v5 zero-friction UI features', () => {
     const html = renderToStaticMarkup(<Settings />);
     expect(html).toContain('DeepSeek');
     expect(html).toContain('deepseek-flash');
+  });
+
+  it('hides Demo Mode toggle and nudge when host sets allowDemoMode: false (Desktop)', () => {
+    const html = renderToStaticMarkup(<Shell db={null} host={{ allowDemoMode: false }} />);
+    expect(html).not.toContain('免 Key Demo');
+    expect(html).not.toContain('进入免 Key 模拟体验');
   });
 });

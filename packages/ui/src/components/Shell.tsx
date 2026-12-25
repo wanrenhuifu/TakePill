@@ -98,6 +98,7 @@ export interface ShellHostOptions {
   readonly webDavFetch?: typeof globalThis.fetch;
   readonly evalManifest?: ModelEvalManifest;
   readonly allowProxy?: boolean;
+  readonly allowDemoMode?: boolean;
   readonly onPrintHandoff?: (document: HandoffDocument) => void | Promise<void>;
 }
 
@@ -140,8 +141,9 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const [overlay, setOverlay] = useState<'settings' | 'handoff' | null>(null);
   const [settings, setSettings] = useState<ModelSettings>();
   const [safetyPrefs, setSafetyPrefs] = useState<SafetyPreferences>(DEFAULT_SAFETY_PREFERENCES);
+  const allowDemo = host?.allowDemoMode ?? true;
   const [initialDemo] = useState(readDemoSessionId);
-  const [demoMode, setDemoMode] = useState(Boolean(initialDemo));
+  const [demoMode, setDemoMode] = useState(allowDemo ? Boolean(initialDemo) : false);
   const [proposalDemo, setProposalDemo] = useState<FamilyProfile | undefined>(() => initialDemo ? demoProposalProfile : undefined);
   const [proposals, setProposals] = useState<ProposalRecord[]>([]);
   const [proposalError, setProposalError] = useState('');
@@ -284,7 +286,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
     ] });
   }
   function toggleDemo() {
-    if (proposalLock.current) return;
+    if (!allowDemo || proposalLock.current) return;
     rememberDemo(null); setProposalDemo(undefined);
     if (initialDemo && demoMode) { window.location.reload(); return; }
     invalidate(); setOverlay(null); setSample(undefined); setSampleItems([]); setDemoAudit(false); setDemoMode(!demoMode); navigate('chat');
@@ -981,12 +983,14 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
         </button>
       ))}
     </div>
-    <div className="pc-demo-nudge">
-      <span>想先用模拟药箱体验流程？</span>
-      <button type="button" className="pc-demo-nudge-btn" disabled={busy || proposalBusy} onClick={toggleDemo}>
-        进入免 Key 模拟体验<ChevronRight size={14} aria-hidden="true" />
-      </button>
-    </div>
+    {allowDemo && (
+      <div className="pc-demo-nudge">
+        <span>想先用模拟药箱体验流程？</span>
+        <button type="button" className="pc-demo-nudge-btn" disabled={busy || proposalBusy} onClick={toggleDemo}>
+          进入免 Key 模拟体验<ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    )}
   </section>;
   function togglePersonaMode() {
     const next: SafetyPreferences = {
@@ -1252,7 +1256,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   return <div className="app-shell pc-app">
     <WorkspaceNavigation view={view} onNavigate={navigate} onNewChat={newChat} member={demoMode ? <span className="pill">演示成员 · 与正式药箱隔离</span> : <MemberSwitcher disabled={proposalBusy} />} memberName={demoMode ? '演示成员' : active?.displayName ?? '未选择成员'}
       sessions={history.sessions} activeSessionId={history.session?.id ?? null} onSelectSession={openSession} onRenameSession={history.rename}
-      onDeleteSession={id => { if (history.session?.id === id) newChat(); void history.remove(id); }} demo={demoMode} onToggleDemo={toggleDemo}
+      onDeleteSession={id => { if (history.session?.id === id) newChat(); void history.remove(id); }} demo={demoMode} onToggleDemo={allowDemo ? toggleDemo : undefined}
       personaMode={safetyPrefs.personaMode} onTogglePersona={togglePersonaMode}
       onSettings={() => setOverlay('settings')} onOpenHandoff={() => { if (profile) openHandoff(); else navigate('profiles'); }} hasProfile={Boolean(profile)} highRiskCount={highRiskCount} disabled={proposalBusy} />
     <div className="pc-stage" data-view={view} data-welcome={isChatWelcome ? 'true' : undefined}>
@@ -1287,12 +1291,19 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
           )}
         </div>
       )}
-      {!profile && !demoMode && !store.loading && !store.storageError && view !== 'profiles' && view !== 'chat' && <div className="pc-actions"><span>先为自己或家人建立档案，病史不清楚可以留为未知。</span><button type="button" className="button button-secondary" onClick={() => navigate('profiles')}>前往建档</button></div>}
+      {!profile && !demoMode && !store.loading && !store.storageError && view !== 'profiles' && view !== 'chat' && (
+        <div className="cabinet-onboarding-bar" role="status">
+          <span className="cabinet-onboarding-copy">
+            <UserPlus size={18} aria-hidden="true" />
+            <span>先为自己或家人建立档案，病史不清楚可以留为未知{allowDemo ? '；也可以回到新对话体验免 Key 演示。' : '。'}</span>
+          </span>
+          <button type="button" className="button button-secondary" onClick={() => navigate('profiles')}>前往建档</button>
+        </div>
+      )}
       {exceedsAuditBudget(cabinet) && <p role="alert" className="warning-card">超过单次核对上限（50 条药品或 100 项成分），未生成完整报告。请携带清单咨询药师。</p>}
       {(error || history.error) && <p className="warning-card" role="alert">{error || history.error}</p>}
       {view === 'audit' && (
         <div className="stack audit-workspace">
-          {!profile && <p className="muted">请先在「成员档案管理」中建档，或回到新对话体验免 Key 演示。</p>}
           <Suspense fallback={viewFallback}>
             <LazyFamilyCabinet
               cabinet={cabinet}

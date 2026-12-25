@@ -15,13 +15,14 @@ extraResources:
       - takepill.manifest.json
       - sql-wasm.wasm
       - icon.png
+      - icon.ico
 win:
   target:
     - target: dir
       arch:
         - x64
   signAndEditExecutable: false
-  icon: resources/icon.png
+  icon: resources/icon.ico
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

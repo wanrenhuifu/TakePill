@@ -124,6 +124,7 @@ export function createDesktopHostOptions(bridge: DesktopBridgeApi): ShellHostOpt
     emergencyAdapter: new DesktopEmergencyActionAdapter(bridge),
     webDavFetch: createDesktopWebDavFetch(bridge),
     allowProxy: false,
+    allowDemoMode: false,
     onPrintHandoff: (doc) => bridge.printHandoff({
       title: doc.title,
       sections: doc.sections.map((section) => ({

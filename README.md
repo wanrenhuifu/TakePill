@@ -2,19 +2,6 @@
 
 TakePill 是一套面向个人和家庭的本地用药安全工坊。使用时只需要用本地 AI（Antigravity、Claude Code、Codex、Cursor 或 Gemini CLI）直接打开这整个文件夹，然后说大白话。环境准备、药库核对、剂量累计、记录药箱和整理复诊单都由**恢复子**在后台完成，你只负责提供药品情况、回答真正影响判断的问题并确认结果。
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/character/huifuzi-casual.png" alt="恢复子（日常装）" width="260" /><br />
-      <sub>恢复子 · 日常装</sub>
-    </td>
-    <td align="center">
-      <img src="assets/character/huifuzi-nurse.png" alt="恢复子（护士装）" width="260" /><br />
-      <sub>恢复子 · 护士装</sub>
-    </td>
-  </tr>
-</table>
-
 第一次使用请先看 [`开始查药.md`](开始查药.md)；详细用法见 [`使用教程.md`](使用教程.md)。平时零散的病史、过敏和待查问题可以随手记在 `家庭药箱/随手记.md` 里，药盒照片直接放进 `家庭药箱/随手记/`。
 
 恢复子负责：

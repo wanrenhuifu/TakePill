@@ -175,7 +175,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 640,
     show: !isSmokeTest,
     title: 'TakePill · 家庭用药安全台',
-    icon: resolve(assetDir, 'icon.png'),
+    icon: resolve(assetDir, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     backgroundColor: '#f4f8f7',
     autoHideMenuBar: true,
     webPreferences: {
