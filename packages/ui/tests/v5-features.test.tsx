@@ -68,9 +68,18 @@ describe('v5 zero-friction UI features', () => {
     expect(html).toContain('deepseek-flash');
   });
 
-  it('hides Demo Mode toggle and nudge when host sets allowDemoMode: false (Desktop)', () => {
-    const html = renderToStaticMarkup(<Shell db={null} host={{ allowDemoMode: false }} />);
-    expect(html).not.toContain('免 Key Demo');
-    expect(html).not.toContain('进入免 Key 模拟体验');
+  it('shows Demo Mode ONLY on Cloudflare publicDemo build and hides it everywhere else', () => {
+    const defaultHtml = renderToStaticMarkup(<Shell db={null} />);
+    expect(defaultHtml).not.toContain('免 Key Demo');
+    expect(defaultHtml).not.toContain('进入免 Key 模拟体验');
+    expect(defaultHtml).not.toContain('试试这些例子');
+
+    const desktopHtml = renderToStaticMarkup(<Shell db={null} host={{ allowDemoMode: false }} />);
+    expect(desktopHtml).not.toContain('免 Key Demo');
+    expect(desktopHtml).not.toContain('进入免 Key 模拟体验');
+
+    const cloudflareHtml = renderToStaticMarkup(<Shell db={null} publicDemo />);
+    expect(cloudflareHtml).toContain('免 Key Demo');
+    expect(cloudflareHtml).toContain('试试这些例子');
   });
 });

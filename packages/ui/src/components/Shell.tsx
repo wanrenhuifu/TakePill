@@ -141,7 +141,7 @@ export function Shell({ db, publicDemo = false, host }: { db: DatabaseReader | n
   const [overlay, setOverlay] = useState<'settings' | 'handoff' | null>(null);
   const [settings, setSettings] = useState<ModelSettings>();
   const [safetyPrefs, setSafetyPrefs] = useState<SafetyPreferences>(DEFAULT_SAFETY_PREFERENCES);
-  const allowDemo = host?.allowDemoMode ?? true;
+  const allowDemo = host?.allowDemoMode ?? publicDemo;
   const [initialDemo] = useState(readDemoSessionId);
   const [demoMode, setDemoMode] = useState(allowDemo ? Boolean(initialDemo) : false);
   const [proposalDemo, setProposalDemo] = useState<FamilyProfile | undefined>(() => initialDemo ? demoProposalProfile : undefined);
